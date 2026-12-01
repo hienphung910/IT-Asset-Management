@@ -368,9 +368,9 @@
             href: (d) => "#/deployments/" + d.id,
             cols: [
               { h: "Mã", r: (d) => `<b class="mono">${M.esc(d.id)}</b>` },
-              { h: "Đợt", r: (d) => `<div class="cell-name">${M.esc(d.name)}</div><div class="cell-sub">${M.esc(d.target)}</div>` },
-              { h: "Gói", r: (d) => { const p = M.find("packages", d.packageId) || {}; return `${M.esc(p.name || "")}<div class="cell-sub mono">${M.esc(p.version || "")}</div>`; } },
-              { h: "Lịch", r: (d) => `<span class="small">${M.esc(d.schedule)}</span>` },
+              { h: "Đợt", r: (d) => `<div class="cell-name">${M.esc(d.name)}</div><div class="cell-sub">${M.esc(d.target)}</div>`, cls: "wrap" },
+              { h: "Gói", r: (d) => { const p = M.find("packages", d.packageId) || {}; return `${M.esc(p.name || "")}<div class="cell-sub mono">${M.esc(p.version || "")}</div>`; }, cls: "wrap" },
+              { h: "Lịch", r: (d) => { const i = d.schedule.lastIndexOf(" - "); return i < 0 ? `<span class="small">${M.esc(d.schedule)}</span>` : `<div class="small">${M.esc(d.schedule.slice(0, i))}</div><div class="cell-sub">${M.esc(d.schedule.slice(i + 3))}</div>`; } },
               { h: "Tiến độ", r: (d) => { const t = tally(results(d)); return `<div class="row" style="flex-wrap:nowrap">${M.progress(t.success, t.total, "ok")}<span class="mono small">${t.success}/${t.total}</span>${t.failed ? M.pill(t.failed + " lỗi", "bad") : ""}</div>`; } },
               { h: "Trạng thái", r: (d) => M.pill(...M.DP_STATE[d.state]) },
             ],
