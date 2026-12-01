@@ -27,11 +27,11 @@
       cfg: { cols: ["name", "assets", "spend"], filter: { f: "", op: "eq", v: "" }, group: "", agg: "count" } },
   ];
   D.schedules = [
-    { id: "SC-01", report: "R1", cycle: "Hàng tuần - Thứ Hai 08:00", recipients: ["ha.pt@anphat.vn", "minh.dq@anphat.vn"], format: "PDF", owner: "Phạm Thu Hà", ownerUser: "ha.pt", enabled: true, lastSent: "24/11/2026 08:00", next: "01/12/2026 08:00" },
-    { id: "SC-02", report: "R6", cycle: "Hàng tháng - ngày 1, 07:30", recipients: ["ha.pt@anphat.vn", "anh.nd@anphat.vn"], format: "Excel", owner: "Phạm Thu Hà", ownerUser: "ha.pt", enabled: true, lastSent: "01/11/2026 07:30", next: "01/12/2026 07:30" },
-    { id: "SC-03", report: "SR-01", cycle: "Hàng tuần - Thứ Sáu 17:00", recipients: ["mai.ht@anphat.vn"], format: "CSV", owner: "Phạm Thu Hà", ownerUser: "ha.pt", enabled: true, lastSent: "21/11/2026 17:00", next: "28/11/2026 17:00" },
-    { id: "SC-04", report: "SR-03", cycle: "Hàng tuần - Thứ Hai 09:00", recipients: ["mai.ht@anphat.vn", "lan.vt@anphat.vn"], format: "Excel", owner: "Võ Thị Lan", ownerUser: "lan.vt", enabled: true, lastSent: "29/09/2026 09:00", next: "" },
-    { id: "SC-05", report: "R8", cycle: "Hàng tháng - ngày 5, 08:00", recipients: ["huong.vt@anphat.vn"], format: "Excel", owner: "Vũ Thanh Hương", ownerUser: "huong.vt", enabled: false, lastSent: "05/11/2026 08:00", next: "" },
+    { id: "SC-01", report: "R1", cycle: "Hàng tuần - Thứ Hai 08:00", recipients: ["ha.pt@onenet.vn", "minh.dq@onenet.vn"], format: "PDF", owner: "Phạm Thu Hà", ownerUser: "ha.pt", enabled: true, lastSent: "24/11/2026 08:00", next: "01/12/2026 08:00" },
+    { id: "SC-02", report: "R6", cycle: "Hàng tháng - ngày 1, 07:30", recipients: ["ha.pt@onenet.vn", "anh.nd@onenet.vn"], format: "Excel", owner: "Phạm Thu Hà", ownerUser: "ha.pt", enabled: true, lastSent: "01/11/2026 07:30", next: "01/12/2026 07:30" },
+    { id: "SC-03", report: "SR-01", cycle: "Hàng tuần - Thứ Sáu 17:00", recipients: ["mai.ht@onenet.vn"], format: "CSV", owner: "Phạm Thu Hà", ownerUser: "ha.pt", enabled: true, lastSent: "21/11/2026 17:00", next: "28/11/2026 17:00" },
+    { id: "SC-04", report: "SR-03", cycle: "Hàng tuần - Thứ Hai 09:00", recipients: ["mai.ht@onenet.vn", "lan.vt@onenet.vn"], format: "Excel", owner: "Võ Thị Lan", ownerUser: "lan.vt", enabled: true, lastSent: "29/09/2026 09:00", next: "" },
+    { id: "SC-05", report: "R8", cycle: "Hàng tháng - ngày 5, 08:00", recipients: ["huong.vt@onenet.vn"], format: "Excel", owner: "Vũ Thanh Hương", ownerUser: "huong.vt", enabled: false, lastSent: "05/11/2026 08:00", next: "" },
   ];
   D.scheduleRuns = [
     { at: "24/11/2026 08:00", sched: "SC-01", to: 2, ok: true, note: "Đã gửi PDF 2 trang" },
@@ -515,14 +515,14 @@
       ${M.field("Ngày gửi", M.select("day", ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Ngày 1 hàng tháng"], "Thứ Hai"))}
       ${M.field("Giờ gửi", M.input("time", { type: "time", value: "08:00" }))}
       ${M.field("Định dạng", M.select("format", ["PDF", "Excel", "CSV"], "PDF"))}
-      ${M.field("Người nhận", M.input("to", { value: (D.employees.find((e) => e.name === M.me().user) || {}).email || "", ph: "ha.pt@anphat.vn, minh.dq@anphat.vn" }), { req: true, full: true, hint: "Chỉ địa chỉ @anphat.vn (đề xuất), cách nhau bởi dấu phẩy." })}
+      ${M.field("Người nhận", M.input("to", { value: (D.employees.find((e) => e.name === M.me().user) || {}).email || "", ph: "ha.pt@onenet.vn, minh.dq@onenet.vn" }), { req: true, full: true, hint: "Chỉ địa chỉ @onenet.vn (đề xuất), cách nhau bởi dấu phẩy." })}
     </div>`,
     submit: "Đặt lịch",
     onSubmit(data, form) {
       const list = data.to.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
       if (!list.length) return M.invalid(form, "to", "Nhập ít nhất một người nhận.");
-      const bad = list.find((e) => !/^[a-z0-9._-]+@anphat\.vn$/.test(e));
-      if (bad) return M.invalid(form, "to", `Chỉ gửi tới địa chỉ nội bộ @anphat.vn. Địa chỉ không hợp lệ: ${bad}`);
+      const bad = list.find((e) => !/^[a-z0-9._-]+@onenet\.vn$/.test(e));
+      if (bad) return M.invalid(form, "to", `Chỉ gửi tới địa chỉ nội bộ @onenet.vn. Địa chỉ không hợp lệ: ${bad}`);
       const me = M.me();
       const id = "SC-0" + (D.schedules.length + 1);
       D.schedules.unshift({ id, report: data.report, cycle: `${data.cycle} - ${data.day} ${data.time}`, recipients: list, format: data.format, owner: me.user, ownerUser: me.username, enabled: true, lastSent: "", next: "Lần gửi kế tiếp theo lịch" });

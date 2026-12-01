@@ -59,7 +59,7 @@
   /* NV-7.3.5: kênh gửi thông báo */
   D.notifyChannels = [
     { id: "email", name: "Email", kind: "SMTP - STARTTLS", enabled: true, required: true,
-      fields: [["Máy chủ", "smtp.anphat.vn:587"], ["Kiểu xác thực", "Tài khoản và mật khẩu"], ["Tài khoản gửi", "itam-noreply@anphat.vn"], ["Mật khẩu", "••••••••••••"]],
+      fields: [["Máy chủ", "smtp.anphat.vn:587"], ["Kiểu xác thực", "Tài khoản và mật khẩu"], ["Tài khoản gửi", "itam-noreply@onenet.vn"], ["Mật khẩu", "••••••••••••"]],
       test: ["ok", "Gửi thử thành công lúc 26/11/2026 15:10"] },
     { id: "teams", name: "Microsoft Teams", kind: "Webhook vào kênh #it-canh-bao", enabled: true,
       fields: [["Webhook URL", "https://anphat.webhook.office.com/webhookb2/••••••••"]], test: ["ok", "Gửi thử thành công lúc 20/11/2026 10:02"] },
@@ -87,10 +87,10 @@
     ["27/11/2026 14:12", "Lỗ hổng mức Critical mới", "nam.lh, huong.vt", "email", "ok", ""],
     ["27/11/2026 14:12", "Lỗ hổng mức Critical mới", "#it-canh-bao", "teams", "ok", ""],
     ["27/11/2026 10:03", "Ticket sắp vi phạm SLA", "anh.nd", "teams", "ok", ""],
-    ["27/11/2026 09:06", "Yêu cầu ký biên bản bàn giao", "linh.dm@anphat.vn", "email", "ok", ""],
-    ["27/11/2026 08:30", "Vật tư dưới ngưỡng tồn", "ha.pt@anphat.vn", "email", "ok", ""],
-    ["26/11/2026 09:00", "Bản quyền sắp hết hạn hoặc thiếu ghế", "ha.pt@anphat.vn", "email", "bad", "Máy chủ SMTP từ chối: 451 Temporary local problem. Đã thử lại 3 lần."],
-    ["25/11/2026 07:00", "Bảo hành sắp hết", "ha.pt@anphat.vn", "email", "ok", ""],
+    ["27/11/2026 09:06", "Yêu cầu ký biên bản bàn giao", "linh.dm@onenet.vn", "email", "ok", ""],
+    ["27/11/2026 08:30", "Vật tư dưới ngưỡng tồn", "ha.pt@onenet.vn", "email", "ok", ""],
+    ["26/11/2026 09:00", "Bản quyền sắp hết hạn hoặc thiếu ghế", "ha.pt@onenet.vn", "email", "bad", "Máy chủ SMTP từ chối: 451 Temporary local problem. Đã thử lại 3 lần."],
+    ["25/11/2026 07:00", "Bảo hành sắp hết", "ha.pt@onenet.vn", "email", "ok", ""],
   ];
   const CH_NAME = { email: "Email", teams: "Teams", slack: "Slack", telegram: "Telegram" };
 
@@ -1016,7 +1016,7 @@
     const bodies = {
       email: `<div class="row">${M.radio("auth", "smtp", "SMTP tài khoản và mật khẩu", true)}${M.radio("auth", "oauth", "OAuth2 (Microsoft 365)", false)}</div>
         <div class="grid g2">${M.field("Máy chủ SMTP", M.input("host", { value: "smtp.anphat.vn" }), { req: true })}${M.field("Cổng", M.select("port", [["587", "587 - STARTTLS"], ["465", "465 - SSL"], ["25", "25 - không mã hóa"]], "587"))}</div>
-        <div class="grid g2">${M.field("Tài khoản gửi", M.input("user", { value: "itam-noreply@anphat.vn" }))}${secret("pass", "Mật khẩu")}</div>
+        <div class="grid g2">${M.field("Tài khoản gửi", M.input("user", { value: "itam-noreply@onenet.vn" }))}${secret("pass", "Mật khẩu")}</div>
         ${M.field("Tên người gửi", M.input("from", { value: "ITAM An Phát" }))}`,
       teams: secret("url", "Webhook URL của kênh Teams"),
       slack: `${secret("token", "Bot token")}${M.field("Kênh nhận", M.input("channel", { ph: "#it-canh-bao" }))}`,
