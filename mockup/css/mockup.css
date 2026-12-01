@@ -430,6 +430,9 @@ label, .field { display: flex; flex-direction: column; gap: 6px; font-weight: 50
 .hbar .track { height: 10px; background: var(--surface-2); border-radius: var(--r-tag); overflow: hidden; }
 .hbar .track span { display: block; height: 100%; background: var(--c, var(--ink)); }
 .hbar .v { font: 600 12px var(--font-mono); text-align: right; }
+/* Dòng bấm được: hiện viền khi rê chuột (nền đổi màu sẽ lẫn với rãnh thanh), lề âm để viền rộng hơn chữ mà không đổi vị trí */
+.hbars a.hbar { color: inherit; text-decoration: none; margin: -4px -8px; padding: 4px 8px; border-radius: var(--r-ctl); }
+.hbars a.hbar:hover { box-shadow: inset 0 0 0 1px var(--line-strong); text-decoration: none; }
 .stackbar { display: flex; gap: 2px; height: 12px; border-radius: var(--r-tag); overflow: hidden; background: var(--surface-2); }
 .stackbar span { background: var(--c); min-width: 3px; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; }

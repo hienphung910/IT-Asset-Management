@@ -188,7 +188,7 @@
     vulns: { title: "Lỗ hổng bảo mật theo mức", roles: M.STAFF, link: ["#/vulns", "Xem bảng xếp hạng"], body() {
       const c = list("cves");
       if (!c.length) return M.empty("Chưa đồng bộ dữ liệu lỗ hổng.");
-      return M.bars(["Critical", "High", "Medium", "Low"].map((s) => ({ label: s, value: c.filter((x) => x.severity === s).length, tone: sevTone[s] })));
+      return M.bars(["Critical", "High", "Medium", "Low"].map((s) => ({ label: s, value: c.filter((x) => x.severity === s).length, tone: sevTone[s], href: "#/vulns?sev=" + s })));
     } },
     warranty: { title: "Sắp hết bảo hành (≤ 90 ngày)", roles: ["admin", "asset", "helpdesk", "audit"], body() {
       const rows = warrantySoon();

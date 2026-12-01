@@ -405,7 +405,11 @@
   /* Biểu đồ thanh ngang: M.bars([{ label, value, tone }], { unit }) */
   M.bars = (list, o = {}) => {
     const max = o.max || Math.max(1, ...list.map((x) => x.value));
-    return `<div class="hbars">${list.map((x) => `<div class="hbar"><span>${M.esc(x.label)}</span><div class="track"><span class="t-${x.tone || "info"}" style="width:${(x.value / max) * 100}%;background:var(--c)"></span></div><span class="v">${M.esc(M.num(x.value))}${o.unit || ""}</span></div>`).join("")}</div>`;
+    /* Dòng có href thì cả dòng là link */
+    return `<div class="hbars">${list.map((x) => {
+      const inner = `<span>${M.esc(x.label)}</span><div class="track"><span class="t-${x.tone || "info"}" style="width:${(x.value / max) * 100}%;background:var(--c)"></span></div><span class="v">${M.esc(M.num(x.value))}${o.unit || ""}</span>`;
+      return x.href ? `<a class="hbar" href="${M.esc(x.href)}">${inner}</a>` : `<div class="hbar">${inner}</div>`;
+    }).join("")}</div>`;
   };
   M.vbars = (list) => {
     const max = Math.max(1, ...list.map((x) => x.value));
