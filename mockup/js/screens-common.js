@@ -297,7 +297,7 @@
           title: `${mine.filter((n) => !n.read).length} chưa đọc`,
           body: shown.length ? `<div>${shown.map((n) => `<a href="${n.href}" data-act="notif-open" data-arg="${n.id}" class="row" style="align-items:flex-start;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);text-decoration:none;${n.read ? "" : "background:color-mix(in srgb, var(--tape) 8%, transparent)"}">
               <span class="pill t-${tone[n.kind] || "mute"}" style="margin-top:2px">${n.read ? "Đã đọc" : "Mới"}</span>
-              <span style="flex:1"><b>${M.esc(n.title)}</b><span class="cell-sub">${M.esc(n.body)}</span></span>
+              <span style="flex:1"><b>${M.esc(n.title)}</b><span class="cell-sub" style="margin-left:10px">${M.esc(n.body)}</span></span>
               <time class="mono small muted">${M.esc(n.at)}</time></a>`).join("")}</div>` : M.empty("Không có thông báo nào."),
         }),
       });

@@ -247,7 +247,7 @@ body.clean .codes, body.clean .anno, body.clean .cc { display: none !important; 
 }
 .panel-head .grow { flex: 1; }
 .panel-body { padding: 18px 16px; }
-.panel.flush .panel-body { padding: 0; }
+.panel.flush > .panel-body { padding: 0; }
 .panel-foot {
   display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 10px 16px; border-top: 1px solid var(--line); font: 500 12px var(--font-mono); color: var(--muted);
