@@ -17,13 +17,68 @@
   /* =====================================================================
      Đăng nhập, đăng ký, xác thực hai lớp
      ===================================================================== */
+  /* Hoạt cảnh ở khung trái: con vật chạy vô tay không, một món thiết bị bị ném ra từ mép phải,
+     nó bắt lấy rồi quay đầu chạy vô trong cất; nghỉ chừng 5 giây thì lặp lại với món kế tiếp
+     (laptop, màn hình, thùng hàng). Món đồ có hai bản vẽ trùng tọa độ: bản đang bay (svg.toss)
+     và bản con vật đang cầm (g.m-carry); lúc bắt được thì đổi bản. svg.poof là đám khói tóe ra
+     tại chỗ lúc bứt tốc chạy đi. Chuyển động nằm ở mockup.css, mục "Màn đăng nhập". */
+  const mascotItems = () => `<g class="m-item m-item-1">
+            <rect class="m-fill" x="24" y="8" width="32" height="19" rx="2.5"/>
+            <rect class="m-screen" x="27" y="11" width="26" height="13" rx="1"/>
+            <rect class="m-edge" x="16" y="26" width="48" height="4" rx="2"/>
+          </g>
+          <g class="m-item m-item-2">
+            <rect class="m-fill" x="19" y="2" width="42" height="23" rx="2.5"/>
+            <rect class="m-screen" x="22" y="5" width="36" height="17" rx="1"/>
+            <rect class="m-edge" x="37" y="25" width="6" height="3"/>
+            <rect class="m-edge" x="16" y="27" width="48" height="3" rx="1.5"/>
+          </g>
+          <g class="m-item m-item-3">
+            <rect class="m-fill" x="17" y="7" width="46" height="23" rx="2"/>
+            <rect class="m-edge" x="37" y="7" width="6" height="23"/>
+            <rect class="m-screen" x="21" y="21" width="10" height="6" rx="1"/>
+          </g>`;
+  /* Mỗi tay là một đoạn thẳng trong hai nhóm lồng nhau: m-raise (giơ lên / buông xuống) và
+     m-sh (vung quanh vai). Hai tay nằm sau thân, chỉ thấy phần thò ra ngoài. */
+  const mascotArm = (x, side) => `<g class="m-arm m-raise-${side}"><g class="m-sh-${side}"><path d="M${x} 58 V84"/></g></g>`;
+  const mascot = () => `<svg class="mascot" viewBox="0 0 80 100" width="96" height="120" focusable="false">
+      <ellipse class="m-shadow" cx="40" cy="94" rx="20" ry="3"/>
+      <g class="m-pose"><g class="m-bob">
+        <path class="m-tail" d="M21 68 C9 68 5 58 9 49"/>
+        <rect class="m-leg m-leg-back" x="30" y="72" width="7" height="20" rx="3.5"/>
+        ${mascotArm(21, "l")}${mascotArm(59, "r")}
+        <path class="m-ear" d="M26 46 L29 32 L39 42 Z"/>
+        <path class="m-ear" d="M43 42 L53 32 L56 46 Z"/>
+        <rect class="m-body" x="18" y="40" width="44" height="38" rx="19"/>
+        <rect class="m-leg" x="43" y="72" width="7" height="20" rx="3.5"/>
+        <circle class="m-cheek" cx="38" cy="62" r="2.6"/>
+        <circle class="m-cheek" cx="60" cy="62" r="2.6"/>
+        <circle class="m-eye" cx="44" cy="56" r="2.6"/>
+        <circle class="m-eye" cx="55" cy="56" r="2.6"/>
+        <path class="m-mouth" d="M47.5 61 q2 2.2 4 0"/>
+        <g class="m-carry">
+          ${mascotItems()}
+        </g>
+      </g></g>
+    </svg>`;
   const authArt = () => `<div class="auth-art">
-      <span class="tape tape-lg" style="align-self:flex-start">ITAM</span>
-      <div class="stack-sm">
-        <h1>Tài sản và dịch vụ CNTT, một chỗ.</h1>
-        <p>Thiết bị ở đâu, ai giữ, còn bảo hành không, và yêu cầu hỗ trợ đang tới đâu.</p>
+      <div class="auth-brand">
+        <span class="tape auth-logo">ITAM</span>
+        <div class="auth-run" aria-hidden="true">
+          <svg class="poof" viewBox="0 0 80 100" width="96" height="120" focusable="false">
+            <circle cx="50" cy="88" r="5.5" style="--dx:30px;--dy:-3px"/>
+            <circle cx="46" cy="86" r="4.5" style="--dx:22px;--dy:-16px"/>
+            <circle cx="40" cy="87" r="5" style="--dx:8px;--dy:-22px"/>
+            <circle cx="54" cy="90" r="3.6" style="--dx:38px;--dy:-11px"/>
+            <circle cx="36" cy="90" r="3.4" style="--dx:-6px;--dy:-9px"/>
+          </svg>
+          <div class="auth-runner"><div class="auth-flip">${mascot()}</div></div>
+          <div class="auth-toss"><svg class="toss" viewBox="0 0 80 100" width="96" height="120" focusable="false">
+          ${mascotItems()}
+          </svg></div>
+        </div>
       </div>
-      <p class="small mono">${M.esc(D.company)} - Phòng IT</p>
+      <p class="auth-org small mono">${M.esc(D.company)} - Phòng IT</p>
     </div>`;
 
   M.screen("login", {

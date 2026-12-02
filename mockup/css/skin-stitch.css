@@ -214,10 +214,14 @@ html.skin-stitch {
 .skin-stitch .modal-foot { background: #F8FAFC; }
 
 /* ---------- Đăng nhập ---------- */
-.skin-stitch .auth-art { background: var(--nav-bg); }
+.skin-stitch .auth-art {
+  background: var(--nav-bg); color: #fff;
+  --m-body: #fff; --m-shade: #CBD5E1; --m-ink: var(--nav-bg);
+  --m-item: #60A5FA; --m-item-edge: #3B82F6; --m-item-ink: var(--nav-bg);
+}
 .skin-stitch .auth-art .tape { background: var(--primary); color: #fff; border: none; }
-.skin-stitch .auth-art h1 { font-size: 40px; line-height: 48px; color: #fff; }
-.skin-stitch .auth-art p { color: #94A3B8; }
+.skin-stitch .auth-art .auth-logo { font: 700 44px/1 var(--font-body); letter-spacing: .1em; padding: 14px 26px; border-radius: 10px; box-shadow: none; }
+.skin-stitch .auth-org { color: #94A3B8; }
 
 /* ---------- Mục nhỏ khác ---------- */
 .skin-stitch .chip { border-color: var(--line-strong); border-radius: 4px; }

@@ -65,9 +65,9 @@
       ],
       history: [["26/11/2026 16:40", "Hệ thống tạo ticket từ HRM"], ["26/11/2026 16:40", "Định tuyến theo quy tắc 2 → Nhóm Quản lý tài sản"], ["27/11/2026 08:30", "Phạm Thu Hà nhận xử lý - Mới → Đã nhận"], ["27/11/2026 08:31", "Đã nhận → Đang xử lý"]] },
     { id: "T-1046", title: "Mất Wi-Fi toàn bộ tầng 5 chi nhánh TP.HCM", type: "incident", category: "Mạng & Wi-Fi", priority: "urgent", impact: 3, urgency: 3, status: "working", requesterId: "e8", assigneeId: "e16", group: "Hạ tầng", assetIds: ["a20"], created: "27/11/2026 07:50", channel: "Điện thoại", slaDue: "27/11/2026 11:50", slaState: "breach", slaLeft: "vi phạm 2 giờ 10 phút", slaPct: 100, respondedAt: "27/11/2026 08:05", breached: true,
-      desc: "Toàn bộ tầng 5 không bắt được Wi-Fi ANPHAT-STAFF, khách hàng đang chờ demo lúc 9 giờ.",
+      desc: "Toàn bộ tầng 5 không bắt được Wi-Fi ONENET-STAFF, khách hàng đang chờ demo lúc 9 giờ.",
       comments: [
-        { by: "e8", at: "27/11/2026 07:50", text: "Toàn bộ tầng 5 không bắt được Wi-Fi ANPHAT-STAFF, khách hàng đang chờ demo lúc 9 giờ." },
+        { by: "e8", at: "27/11/2026 07:50", text: "Toàn bộ tầng 5 không bắt được Wi-Fi ONENET-STAFF, khách hàng đang chờ demo lúc 9 giờ." },
         { by: "e16", at: "27/11/2026 08:05", text: "Đã nhận, đang kiểm tra controller từ xa. Anh dùng tạm mạng dây ở phòng họp nhỏ giúp em." },
         { by: "e16", at: "27/11/2026 09:30", internal: true, text: "Các AP tầng 5 mất PoE sau khi switch chi nhánh tự khởi động lại lúc 07:40. Chờ kỹ thuật viên tại chỗ kiểm tra nguồn." },
       ],
@@ -125,7 +125,7 @@
   /* Email gửi tới hộp thư hỗ trợ mà địa chỉ không khớp nhân viên nào (đề xuất) */
   D.ticketEmailQueue = [
     { id: "em1", from: "nguyen.hoang.long88@gmail.com", subject: "Máy tính văn phòng không lên mạng", at: "27/11/2026 08:02" },
-    { id: "em2", from: "ketoan@anphat-hn.vn", subject: "Re: Hóa đơn in ra bị lỗi phông chữ", at: "26/11/2026 17:45" },
+    { id: "em2", from: "ketoan@onenet-hn.vn", subject: "Re: Hóa đơn in ra bị lỗi phông chữ", at: "26/11/2026 17:45" },
   ];
 
   /* NV-4.1.4: phiếu phê duyệt */
@@ -203,7 +203,7 @@
     { id: "KB-001", title: "Kết nối máy in mạng phòng Kế toán (HP LaserJet M404dn)", category: "In ấn", public: true, state: "published", author: "Nguyễn Đức Anh", updated: "26/11/2026", tags: ["máy in", "driver", "in ấn", "phòng 301"], views: 48,
       body: ["Áp dụng khi lệnh in bị kẹt trong hàng đợi hoặc máy báo không tìm thấy máy in phòng 301.", "Mở Cài đặt → Bluetooth & thiết bị → Máy in & máy quét, xóa máy in HP M404dn cũ.", "Chọn Thêm thiết bị → Thêm thủ công → Thêm bằng địa chỉ IP, nhập 10.10.3.50.", "Chọn driver HP Universal Printing PCL 6 rồi in trang thử.", "Vẫn lỗi thì gửi yêu cầu hỗ trợ, ghi rõ tên máy của bạn."] },
     { id: "KB-002", title: "Kết nối VPN khi làm việc từ xa", category: "Mạng & Wi-Fi", public: true, state: "published", author: "Lê Hoàng Nam", updated: "12/11/2026", tags: ["vpn", "làm việc từ xa", "forticlient"], views: 131,
-      body: ["Mở FortiClient VPN đã cài sẵn trên máy công ty.", "Chọn kết nối ANPHAT-VPN, đăng nhập bằng tài khoản email công ty.", "Nhập mã xác thực hai lớp trên ứng dụng điện thoại.", "Không kết nối được thì kiểm tra mạng Internet trước, sau đó gửi yêu cầu hỗ trợ."] },
+      body: ["Mở FortiClient VPN đã cài sẵn trên máy công ty.", "Chọn kết nối ONENET-VPN, đăng nhập bằng tài khoản email công ty.", "Nhập mã xác thực hai lớp trên ứng dụng điện thoại.", "Không kết nối được thì kiểm tra mạng Internet trước, sau đó gửi yêu cầu hỗ trợ."] },
     { id: "KB-003", title: "Đặt lại mật khẩu email và tài khoản Windows", category: "Phần mềm & tài khoản", public: true, state: "published", author: "Nguyễn Đức Anh", updated: "03/11/2026", tags: ["mật khẩu", "email", "tài khoản", "quên mật khẩu"], views: 210,
       body: ["Vào trang đổi mật khẩu của công ty từ điện thoại đã đăng ký.", "Xác thực bằng mã gửi về điện thoại.", "Đặt mật khẩu mới ít nhất 12 ký tự, không trùng 5 mật khẩu gần nhất.", "Khóa màn hình rồi mở lại laptop bằng mật khẩu mới khi đang nối mạng công ty."] },
     { id: "KB-004", title: "Laptop Dell tự tắt khi chạy nặng: kiểm tra nhiệt và cập nhật BIOS", category: "Phần cứng máy tính", public: false, state: "published", author: "Nguyễn Đức Anh", updated: "20/10/2026", tags: ["laptop", "tự tắt", "nhiệt", "dell", "bios", "misa"], views: 17,

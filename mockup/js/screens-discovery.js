@@ -18,7 +18,7 @@
 
   /* ===================== Dữ liệu mẫu ===================== */
   D.agentCycleHours = 6; // CC-4: tạm đặt 6 giờ, đổi trong cấu hình máy chủ
-  D.agentServer = "http://itam.anphat.vn:8000";
+  D.agentServer = "http://itam.onenet.vn:8000";
 
   D.enrollCodes = [
     { id: "ec1", name: "Máy chủ phòng máy chủ", prefix: "itam_enr_Qm3x", by: "Lê Hoàng Nam", at: "20/01/2026", count: 1, revoked: "22/01/2026" },
@@ -48,14 +48,14 @@
 
   /* NV-1.1.1: thông tin xác thực dùng để quét (giá trị bí mật không lưu trong mockup) */
   D.credentials = [
-    { id: "cr1", name: "AD dịch vụ quét", type: "Tài khoản Windows/AD", ident: "ANPHAT\\svc-itam-scan", updated: "02/11/2026", by: "Lê Hoàng Nam", lastUsed: "27/11/2026 01:00" },
+    { id: "cr1", name: "AD dịch vụ quét", type: "Tài khoản Windows/AD", ident: "ONENET\\svc-itam-scan", updated: "02/11/2026", by: "Lê Hoàng Nam", lastUsed: "27/11/2026 01:00" },
     { id: "cr2", name: "SSH khóa quét Linux", type: "Khóa SSH", ident: "itam-scan (ed25519)", updated: "15/10/2026", by: "Lê Hoàng Nam", lastUsed: "27/11/2026 00:00" },
     { id: "cr3", name: "SNMP v2c chỉ đọc", type: "Chuỗi SNMP", ident: "community (v2c)", updated: "20/01/2026", by: "Lê Hoàng Nam", lastUsed: "27/11/2026 02:00" },
     { id: "cr4", name: "vCenter chỉ đọc", type: "Khóa API vCenter", ident: "itam-ro@vsphere.local", updated: "20/01/2026", by: "Trần Minh Quân", lastUsed: "27/11/2026 06:00" },
     { id: "cr5", name: "SNMP v3 máy in và UPS", type: "Chuỗi SNMP", ident: "user itam-snmp - SHA/AES", updated: "03/06/2026", by: "Lê Hoàng Nam", lastUsed: "23/11/2026 03:00" },
     { id: "cr6", name: "AWS chỉ đọc", type: "Khóa API cloud", ident: "AKIA••••••••7QXZ", updated: "27/05/2026", by: "Trần Minh Quân", lastUsed: "27/11/2026 06:00" },
     { id: "cr7", name: "Microsoft Entra ứng dụng Reader", type: "Khóa API cloud", ident: "app itam-reader", updated: "01/08/2026", by: "Trần Minh Quân", lastUsed: "27/11/2026 07:00" },
-    { id: "cr8", name: "AD cũ (trước 11/2026)", type: "Tài khoản Windows/AD", ident: "ANPHAT\\itam-old", updated: "02/03/2026", by: "Lê Hoàng Nam", lastUsed: "01/11/2026 01:00" },
+    { id: "cr8", name: "AD cũ (trước 11/2026)", type: "Tài khoản Windows/AD", ident: "ONENET\\itam-old", updated: "02/03/2026", by: "Lê Hoàng Nam", lastUsed: "01/11/2026 01:00" },
   ];
   D.credLog = [
     { at: "27/11/2026 09:12", who: "Lê Hoàng Nam", action: "Xem", cred: "AD dịch vụ quét", ip: "10.10.2.15" },
@@ -69,7 +69,7 @@
   D.scanTargets = [
     { id: "tg1", name: "Văn phòng Hà Nội tầng 3", kind: "ip", scope: "10.10.3.0/24", protocols: ["WinRM", "SSH", "SNMP v2c"], creds: ["cr1", "cr2", "cr3"], schedule: "Mỗi ngày 01:00", station: "Máy chủ chính", lastRun: "R-0412", enabled: true },
     { id: "tg2", name: "Phòng máy chủ", kind: "ip", scope: "10.10.0.0/24", protocols: ["SSH", "WinRM", "SNMP v3"], creds: ["cr2", "cr1", "cr5"], schedule: "Mỗi 6 giờ", station: "Máy chủ chính", lastRun: "R-0413", enabled: true },
-    { id: "tg3", name: "OU Máy trạm Kế toán", kind: "ou", scope: "OU=KeToan,OU=MayTram,DC=anphat,DC=local", protocols: ["WinRM"], creds: ["cr1"], schedule: "Thứ 2 đến thứ 6, khung 12:00-13:00", station: "Máy chủ chính", lastRun: "R-0406", enabled: true },
+    { id: "tg3", name: "OU Máy trạm Kế toán", kind: "ou", scope: "OU=KeToan,OU=MayTram,DC=onenet,DC=local", protocols: ["WinRM"], creds: ["cr1"], schedule: "Thứ 2 đến thứ 6, khung 12:00-13:00", station: "Máy chủ chính", lastRun: "R-0406", enabled: true },
     { id: "tg4", name: "Chi nhánh TP.HCM", kind: "ip", scope: "10.30.0.0/16", protocols: ["WinRM", "SNMP v2c"], creds: ["cr1", "cr3"], schedule: "Mỗi ngày 02:00", station: "Trạm HCM-SAT-01", lastRun: "R-0410", enabled: true },
     { id: "tg5", name: "Máy in và UPS", kind: "list", scope: "10.10.3.50, 10.10.0.30, 10.30.5.60", protocols: ["SNMP v3"], creds: ["cr5"], schedule: "Chủ nhật hằng tuần 03:00", station: "Máy chủ chính", lastRun: "R-0405", enabled: true },
     { id: "tg6", name: "Văn phòng Đà Nẵng", kind: "ip", scope: "10.40.1.0/24", protocols: ["WinRM", "SSH"], creds: ["cr1", "cr2"], schedule: "Mỗi ngày 02:30", station: "Trạm DN-SAT-01", lastRun: "R-0409", enabled: true },
@@ -100,7 +100,7 @@
     ["10.10.3.30", "B0:4F:13:9E:2A:01", "Máy trạm Windows", "WinRM", "deep", "", "a4"],
     ["10.10.3.50", "9C:7B:EF:21:40:AA", "Máy in", "SNMP v2c", "deep", "", "a9"],
     ["10.10.3.44", "F4:26:79:AB:20:9D", "Máy trạm Windows", "WinRM", "deep", "", "a2"],
-    ["10.10.3.25", "54:BF:64:1A:9C:02", "Máy trạm Windows", "WinRM", "error", "Sai thông tin xác thực 3 lần liên tiếp (ANPHAT\\svc-itam-scan). Ngừng thử máy này trong phiên để tránh khóa tài khoản dịch vụ.", null],
+    ["10.10.3.25", "54:BF:64:1A:9C:02", "Máy trạm Windows", "WinRM", "error", "Sai thông tin xác thực 3 lần liên tiếp (ONENET\\svc-itam-scan). Ngừng thử máy này trong phiên để tránh khóa tài khoản dịch vụ.", null],
     ["10.10.3.88", "70:B5:E8:3D:11:42", "Máy trạm Windows", "WinRM", "error", "WinRM: hết thời gian chờ cổng 5985 sau 30 giây.", null],
     ["10.10.3.61", "00:1A:2B:3C:4D:5E", "Không rõ (chỉ trả lời ping)", "—", "shallow", "Không mở cổng WinRM, SSH hay SNMP nào. Ghi nhận IP, MAC và loại đoán được.", null],
     ["10.10.3.77", "8C:F5:A3:6E:02:19", "Điện thoại (đoán theo MAC: Samsung)", "—", "shallow", "Thiết bị cá nhân, không có giao thức quản trị.", null],
@@ -112,13 +112,13 @@
 
   /* NV-1.1.4, NV-1.1.5: kết nối ảo hóa, cloud, MDM. state: ok | error | off */
   D.connectors = [
-    { id: "cn1", kind: "virt", platform: "VMware vCenter / ESXi", endpoint: "vc01.anphat.local", credId: "cr4", state: "ok", lastSync: "27/11/2026 06:00", schedule: "Mỗi 6 giờ", summary: "2 máy chủ vật lý - 18 máy ảo (15 đang bật) - 1 máy ảo không còn thấy" },
+    { id: "cn1", kind: "virt", platform: "VMware vCenter / ESXi", endpoint: "vc01.onenet.local", credId: "cr4", state: "ok", lastSync: "27/11/2026 06:00", schedule: "Mỗi 6 giờ", summary: "2 máy chủ vật lý - 18 máy ảo (15 đang bật) - 1 máy ảo không còn thấy" },
     { id: "cn2", kind: "virt", platform: "Microsoft Hyper-V", state: "off" },
     { id: "cn3", kind: "virt", platform: "Proxmox VE / KVM", state: "off" },
     { id: "cn4", kind: "cloud", platform: "Amazon Web Services", endpoint: "Tài khoản 4821-••••-3390 - ap-southeast-1", credId: "cr6", state: "error", lastSync: "26/11/2026 06:00", schedule: "Mỗi ngày 06:00", summary: "4 máy ảo EC2 - 2 cơ sở dữ liệu RDS", error: "Khóa truy cập đã hết hạn (ExpiredToken) lúc đồng bộ 27/11/2026 06:00. Dữ liệu của lần đồng bộ trước vẫn giữ nguyên." },
-    { id: "cn5", kind: "cloud", platform: "Microsoft Azure", endpoint: "Subscription AnPhat-Prod", credId: "cr7", state: "ok", lastSync: "27/11/2026 06:05", schedule: "Mỗi ngày 06:00", summary: "6 máy ảo - 1 App Service" },
+    { id: "cn5", kind: "cloud", platform: "Microsoft Azure", endpoint: "Subscription OneNet-Prod", credId: "cr7", state: "ok", lastSync: "27/11/2026 06:05", schedule: "Mỗi ngày 06:00", summary: "6 máy ảo - 1 App Service" },
     { id: "cn6", kind: "cloud", platform: "Google Cloud", state: "off" },
-    { id: "cn7", kind: "mdm", platform: "Microsoft 365 / Intune", endpoint: "anphat.onmicrosoft.com", credId: "cr7", state: "ok", lastSync: "27/11/2026 07:00", schedule: "Mỗi 4 giờ", summary: "37 thiết bị - 22 gộp vào tài sản có sẵn - 3 nghi trùng chờ xử lý" },
+    { id: "cn7", kind: "mdm", platform: "Microsoft 365 / Intune", endpoint: "onenet.onmicrosoft.com", credId: "cr7", state: "ok", lastSync: "27/11/2026 07:00", schedule: "Mỗi 4 giờ", summary: "37 thiết bị - 22 gộp vào tài sản có sẵn - 3 nghi trùng chờ xử lý" },
   ];
   D.vms = [
     ["VM-ERP-APP01", "a6", 8, "32 GB", "Bật", "Ubuntu 22.04"],
@@ -478,7 +478,7 @@
     body: `<div class="form-grid">
       ${M.field("Tên mục tiêu", M.input("name", { ph: "Ví dụ: Văn phòng Hà Nội tầng 5" }), { req: true })}
       ${M.field("Kiểu mục tiêu", M.select("kind", Object.entries(KIND), "ip"), { req: true })}
-      ${M.field("Phạm vi", M.input("scope", { ph: "10.10.5.0/24" }), { req: true, full: true, hint: "10.10.5.0/24, 10.10.5.1-10.10.5.254, OU=...,DC=anphat,DC=local hoặc các IP cách nhau bằng dấu phẩy" })}
+      ${M.field("Phạm vi", M.input("scope", { ph: "10.10.5.0/24" }), { req: true, full: true, hint: "10.10.5.0/24, 10.10.5.1-10.10.5.254, OU=...,DC=onenet,DC=local hoặc các IP cách nhau bằng dấu phẩy" })}
       <div class="field full">Giao thức sẽ thử<div class="row">${["WMI/WinRM", "SSH", "SNMP v1/v2c", "SNMP v3"].map((p) => M.checkbox("p_" + p, p, p !== "SNMP v1/v2c")).join("")}</div></div>
       <div class="field full">Thông tin xác thực sẽ thử<div class="row">${D.credentials.map((c) => M.checkbox("c_" + c.id, c.name, c.id === "cr1")).join("")}</div></div>
       ${M.field("Lịch chạy", M.select("schedule", [["once", "Chạy một lần"], ["repeat", "Lặp theo chu kỳ"], ["window", "Theo khung giờ tùy chỉnh"]], "repeat"))}
@@ -644,7 +644,7 @@
     body: `<div class="form-grid">
       ${M.field("Loại", M.select("type", ["Tài khoản Windows/AD", "Khóa SSH", "Chuỗi SNMP", "Khóa API vCenter", "Khóa API cloud"], "Tài khoản Windows/AD"), { req: true })}
       ${M.field("Tên gợi nhớ", M.input("name", { ph: "Ví dụ: AD dịch vụ quét" }), { req: true })}
-      ${M.field("Tài khoản / định danh", M.input("ident", { ph: "ANPHAT\\svc-itam-scan" }), { full: true })}
+      ${M.field("Tài khoản / định danh", M.input("ident", { ph: "ONENET\\svc-itam-scan" }), { full: true })}
       ${M.field("Giá trị bí mật", '<textarea name="secret" rows="3" placeholder="Mật khẩu, khóa riêng SSH, chuỗi community hoặc khóa API"></textarea>', { req: true, full: true, hint: "Lưu xong không xem lại được." })}
     </div>`,
     submit: "Lưu",
@@ -742,7 +742,7 @@
     return {
       title: (c.state === "off" ? "Kết nối " : "Cấu hình ") + c.platform,
       body: `<div class="form-grid">
-        ${M.field("Địa chỉ / tài khoản", M.input("endpoint", { value: c.endpoint || "", ph: c.kind === "virt" ? "vc01.anphat.local" : "ID tài khoản hoặc tenant" }), { req: true, full: true })}
+        ${M.field("Địa chỉ / tài khoản", M.input("endpoint", { value: c.endpoint || "", ph: c.kind === "virt" ? "vc01.onenet.local" : "ID tài khoản hoặc tenant" }), { req: true, full: true })}
         ${M.field("Thông tin xác thực", M.select("cred", D.credentials.map((x) => [x.id, x.name]), c.credId || "", { blank: "Chọn bộ thông tin xác thực" }), { req: true })}
         ${M.field("Lịch đồng bộ", M.select("sched", ["Mỗi 4 giờ", "Mỗi 6 giờ", "Mỗi ngày 06:00"], c.schedule || "Mỗi 6 giờ"))}
       </div>`,

@@ -68,14 +68,14 @@
     { id: "L-02", software: "Kaspersky Endpoint Security for Business", swId: "sw6", type: "device", countBy: "device", seats: 60, used: 52, expires: "31/12/2026", vendorId: "v5", cost: 54000000, key: "KES-4F2A-91BC-77D0-3E5F",
       batches: [["PO-2026-002", "02/01/2026", 60, 54000000]], renewals: [["02/01/2026", "01/01/2026", "31/12/2026", 54000000, "Phạm Thu Hà"]],
       assignments: [{ assetId: "a1", at: "05/01/2026" }, { assetId: "a2", at: "05/01/2026" }, { assetId: "a4", at: "05/01/2026" }, { assetId: "a5", at: "05/01/2026" }, { assetId: "a17", at: "05/01/2026" }, { assetId: "a20", at: "20/05/2026" }] },
-    { id: "L-03", software: "Microsoft 365 Business Standard", swId: "sw1", type: "user", countBy: "user", seats: 20, used: 18, expires: "15/03/2027", vendorId: "v5", cost: 63000000, key: "Tenant anphat.onmicrosoft.com - hợp đồng MCA 7731-2290-4418",
+    { id: "L-03", software: "Microsoft 365 Business Standard", swId: "sw1", type: "user", countBy: "user", seats: 20, used: 18, expires: "15/03/2027", vendorId: "v5", cost: 63000000, key: "Tenant onenet.onmicrosoft.com - hợp đồng MCA 7731-2290-4418",
       batches: [["PO-2026-012", "15/03/2026", 15, 47250000], ["PO-2026-039", "02/09/2026", 5, 15750000]],
       renewals: [["15/03/2026", "15/03/2026", "15/03/2027", 47250000, "Phạm Thu Hà"], ["14/03/2025", "15/03/2025", "15/03/2026", 44100000, "Phạm Thu Hà"]],
       assignments: userSeats(["e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11", "e12", "e13", "e15", "e16", "e17", "e18", "e19"], "15/03/2026") },
     { id: "L-04", software: "MISA SME 2025", swId: "sw7", type: "device", countBy: "device", seats: 3, used: 2, expires: "30/06/2027", vendorId: "v5", cost: 12950000, key: "MISA-SME-25-88K2-QW71",
       batches: [["PO-2025-044", "30/06/2025", 3, 12950000]], renewals: [["30/06/2026", "01/07/2026", "30/06/2027", 6500000, "Phạm Thu Hà"]],
       assignments: [{ assetId: "a1", at: "01/07/2025" }, { assetId: "a4", at: "01/07/2025" }] },
-    { id: "L-05", software: "Adobe Acrobat Pro", swId: "sw5", type: "subscription", countBy: "user", seats: 10, used: 10, expires: "20/02/2027", vendorId: "v5", cost: 54000000, key: "VIP-ANPHAT-0042-ACRO",
+    { id: "L-05", software: "Adobe Acrobat Pro", swId: "sw5", type: "subscription", countBy: "user", seats: 10, used: 10, expires: "20/02/2027", vendorId: "v5", cost: 54000000, key: "VIP-ONENET-0042-ACRO",
       batches: [["PO-2026-008", "20/02/2026", 10, 54000000]], renewals: [["20/02/2026", "20/02/2026", "20/02/2027", 54000000, "Phạm Thu Hà"]],
       assignments: userSeats(["e1", "e4", "e11", "e2", "e12", "e5", "e3", "e9", "e17", "e20"], "20/02/2026") },
     { id: "L-06", software: "AutoCAD LT 2025", swId: "sw18", type: "subscription", countBy: "user", seats: 3, used: 1, expires: "08/01/2027", vendorId: "v5", cost: 37500000, key: "AUTODESK-561-88231940",
@@ -157,9 +157,9 @@
 
   /* NV-3.3.2: tuân thủ bảo mật máy trạm. pass | fail | unknown | na */
   D.compliancePolicies = [
-    { name: "Máy trạm Windows", applies: "Laptop và máy để bàn chạy Windows", av: true, enc: true, adm: true, allowed: "ANPHAT\\IT-Admins, Administrator (đã tắt)" },
+    { name: "Máy trạm Windows", applies: "Laptop và máy để bàn chạy Windows", av: true, enc: true, adm: true, allowed: "ONENET\\IT-Admins, Administrator (đã tắt)" },
     { name: "Laptop macOS / Linux", applies: "Laptop chạy macOS hoặc Linux", av: true, enc: true, adm: true, allowed: "Nhóm IT, tài khoản người giữ máy (Linux: nhóm sudo)" },
-    { name: "Máy chủ", applies: "Máy chủ vật lý và máy ảo", av: true, enc: false, adm: true, allowed: "ANPHAT\\Server-Admins, root" },
+    { name: "Máy chủ", applies: "Máy chủ vật lý và máy ảo", av: true, enc: false, adm: true, allowed: "ONENET\\Server-Admins, root" },
   ];
   D.compliance = [
     { assetId: "a1", policy: "Máy trạm Windows", av: ["pass", "Kaspersky 12.6, mẫu nhận diện 27/11/2026"], enc: ["pass", "BitLocker bật (C:)"], adm: ["fail", "Ngoài danh sách: KT-BINH-LT\\binh.local"] },
@@ -178,14 +178,14 @@
 
   /* NV-3.3.3: chứng chỉ SSL. state: ok | warn | expired | error */
   D.ssl = [
-    { host: "vpn.anphat.vn:10443", issuer: "GlobalSign GCC R6 AlphaSSL CA 2025", expires: "20/11/2026", daysLeft: -7, state: "expired", source: "Nhập tay", checked: "27/11/2026 06:00" },
-    { host: "erp.anphat.vn", issuer: "Let's Encrypt R11", expires: "15/12/2026", daysLeft: 18, state: "warn", source: "Quét mạng R-0411", checked: "27/11/2026 06:00" },
-    { host: "itam.anphat.vn", issuer: "Let's Encrypt R10", expires: "14/02/2027", daysLeft: 79, state: "ok", source: "Nhập tay", checked: "27/11/2026 06:00" },
-    { host: "mail.anphat.vn", issuer: "Sectigo RSA Domain Validation", expires: "03/03/2027", daysLeft: 96, state: "ok", source: "Nhập tay", checked: "27/11/2026 06:00" },
-    { host: "crm.anphat.vn", issuer: "Sectigo RSA Domain Validation", expires: "19/12/2026", daysLeft: 22, state: "warn", source: "Nhập tay", checked: "27/11/2026 06:00" },
-    { host: "intranet.anphat.local", issuer: "AnPhat Internal CA", expires: "01/06/2028", daysLeft: 552, state: "ok", source: "Quét mạng R-0412", checked: "27/11/2026 06:00" },
-    { host: "vc01.anphat.local:443", issuer: "", expires: "", daysLeft: null, state: "error", source: "Quét mạng R-0411", checked: "27/11/2026 06:00", error: "Không kết nối được: hết thời gian chờ sau 10 giây. Chưa kiểm tra được ngày hết hạn." },
-    { host: "printer-301.anphat.local", issuer: "HP Self-signed", expires: "04/06/2034", daysLeft: 2746, state: "ok", source: "Quét mạng R-0412", checked: "27/11/2026 06:00" },
+    { host: "vpn.onenet.vn:10443", issuer: "GlobalSign GCC R6 AlphaSSL CA 2025", expires: "20/11/2026", daysLeft: -7, state: "expired", source: "Nhập tay", checked: "27/11/2026 06:00" },
+    { host: "erp.onenet.vn", issuer: "Let's Encrypt R11", expires: "15/12/2026", daysLeft: 18, state: "warn", source: "Quét mạng R-0411", checked: "27/11/2026 06:00" },
+    { host: "itam.onenet.vn", issuer: "Let's Encrypt R10", expires: "14/02/2027", daysLeft: 79, state: "ok", source: "Nhập tay", checked: "27/11/2026 06:00" },
+    { host: "mail.onenet.vn", issuer: "Sectigo RSA Domain Validation", expires: "03/03/2027", daysLeft: 96, state: "ok", source: "Nhập tay", checked: "27/11/2026 06:00" },
+    { host: "crm.onenet.vn", issuer: "Sectigo RSA Domain Validation", expires: "19/12/2026", daysLeft: 22, state: "warn", source: "Nhập tay", checked: "27/11/2026 06:00" },
+    { host: "intranet.onenet.local", issuer: "OneNet Internal CA", expires: "01/06/2028", daysLeft: 552, state: "ok", source: "Quét mạng R-0412", checked: "27/11/2026 06:00" },
+    { host: "vc01.onenet.local:443", issuer: "", expires: "", daysLeft: null, state: "error", source: "Quét mạng R-0411", checked: "27/11/2026 06:00", error: "Không kết nối được: hết thời gian chờ sau 10 giây. Chưa kiểm tra được ngày hết hạn." },
+    { host: "printer-301.onenet.local", issuer: "HP Self-signed", expires: "04/06/2034", daysLeft: 2746, state: "ok", source: "Quét mạng R-0412", checked: "27/11/2026 06:00" },
   ];
   const SSL_ST = { ok: ["Còn hạn", "ok"], warn: ["Sắp hết hạn", "warn"], expired: ["Đã hết hạn", "bad"], error: ["Lỗi kết nối", "mute"] };
 
@@ -755,7 +755,7 @@
   /* ===================== Chứng chỉ SSL (NV-3.3.3) ===================== */
   M.defModal("ssl-add", () => ({
     title: "Theo dõi chứng chỉ SSL",
-    body: `${M.field("Địa chỉ", M.input("host", { ph: "erp.anphat.vn hoặc 10.10.0.20:8443" }), { req: true })}`,
+    body: `${M.field("Địa chỉ", M.input("host", { ph: "erp.onenet.vn hoặc 10.10.0.20:8443" }), { req: true })}`,
     submit: "Thêm",
     onSubmit(d, form) {
       const h = (d.host || "").trim();

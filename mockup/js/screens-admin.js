@@ -59,12 +59,12 @@
   /* NV-7.3.5: kênh gửi thông báo */
   D.notifyChannels = [
     { id: "email", name: "Email", kind: "SMTP - STARTTLS", enabled: true, required: true,
-      fields: [["Máy chủ", "smtp.anphat.vn:587"], ["Kiểu xác thực", "Tài khoản và mật khẩu"], ["Tài khoản gửi", "itam-noreply@onenet.vn"], ["Mật khẩu", "••••••••••••"]],
+      fields: [["Máy chủ", "smtp.onenet.vn:587"], ["Kiểu xác thực", "Tài khoản và mật khẩu"], ["Tài khoản gửi", "itam-noreply@onenet.vn"], ["Mật khẩu", "••••••••••••"]],
       test: ["ok", "Gửi thử thành công lúc 26/11/2026 15:10"] },
     { id: "teams", name: "Microsoft Teams", kind: "Webhook vào kênh #it-canh-bao", enabled: true,
-      fields: [["Webhook URL", "https://anphat.webhook.office.com/webhookb2/••••••••"]], test: ["ok", "Gửi thử thành công lúc 20/11/2026 10:02"] },
+      fields: [["Webhook URL", "https://onenet.webhook.office.com/webhookb2/••••••••"]], test: ["ok", "Gửi thử thành công lúc 20/11/2026 10:02"] },
     { id: "slack", name: "Slack", kind: "Chưa cấu hình", enabled: false, fields: [], test: null },
-    { id: "telegram", name: "Telegram", kind: "Bot @anphat_itam_bot", enabled: true,
+    { id: "telegram", name: "Telegram", kind: "Bot @onenet_itam_bot", enabled: true,
       fields: [["Bot token", "7012••••••••:AA••••••••"], ["Chat ID", "-1002233445566"]],
       test: ["bad", "Gửi thử thất bại lúc 27/11/2026 08:00: Telegram trả lỗi 401 Unauthorized (bot token không hợp lệ)."] },
   ];
@@ -97,7 +97,7 @@
   /* NV-7.3.1: lịch sử đồng bộ danh bạ */
   D.ssoSync = [
     { at: "27/11/2026 12:00", ok: true, read: 214, added: 0, updated: 3, disabled: 0, note: "Cập nhật phòng ban của 3 người" },
-    { at: "27/11/2026 08:00", ok: false, note: "Không kết nối được dc01.anphat.local:636 (hết thời gian chờ 30 giây). Dữ liệu nhân viên giữ nguyên." },
+    { at: "27/11/2026 08:00", ok: false, note: "Không kết nối được dc01.onenet.local:636 (hết thời gian chờ 30 giây). Dữ liệu nhân viên giữ nguyên." },
     { at: "26/11/2026 20:00", ok: true, read: 214, added: 1, updated: 0, disabled: 0, note: "Thêm Phạm Văn Đạt (NV0071) - Phòng IT" },
     { at: "30/09/2026 16:00", ok: true, read: 213, added: 0, updated: 1, disabled: 1, note: "Võ Thị Lan bị vô hiệu hóa trong AD → tài khoản lan.vt bị khóa, nhân viên NV0009 chuyển Đã nghỉ" },
   ];
@@ -123,15 +123,15 @@
   ];
   const WEBHOOK_EVENTS = ["Tài sản được cấp phát", "Tài sản được thu hồi", "Tài sản đổi trạng thái", "Ticket mới", "Ticket vi phạm SLA", "Lỗ hổng Critical mới", "Agent mới chờ xác nhận"];
   D.webhooks = [
-    { id: "w1", url: "https://hooks.anphat-erp.vn/itam/events", events: ["Tài sản được cấp phát", "Tài sản được thu hồi", "Tài sản đổi trạng thái"], secret: "whsec_••••••••3f9a", state: "ok", last: "27/11/2026 09:05 - 200 OK" },
-    { id: "w2", url: "https://soc.anphat.vn/ingest/itam", events: ["Lỗ hổng Critical mới"], secret: "whsec_••••••••a1c0", state: "fail", last: "27/11/2026 14:12 - thất bại sau 3 lần thử" },
+    { id: "w1", url: "https://hooks.onenet-erp.vn/itam/events", events: ["Tài sản được cấp phát", "Tài sản được thu hồi", "Tài sản đổi trạng thái"], secret: "whsec_••••••••3f9a", state: "ok", last: "27/11/2026 09:05 - 200 OK" },
+    { id: "w2", url: "https://soc.onenet.vn/ingest/itam", events: ["Lỗ hổng Critical mới"], secret: "whsec_••••••••a1c0", state: "fail", last: "27/11/2026 14:12 - thất bại sau 3 lần thử" },
   ];
   D.webhookLog = [
-    ["27/11/2026 14:12:40", "Lỗ hổng Critical mới", "https://soc.anphat.vn/ingest/itam", "3/3", "Hết thời gian chờ 10 giây", "bad"],
-    ["27/11/2026 14:12:20", "Lỗ hổng Critical mới", "https://soc.anphat.vn/ingest/itam", "2/3", "502 Bad Gateway", "warn"],
-    ["27/11/2026 14:12:10", "Lỗ hổng Critical mới", "https://soc.anphat.vn/ingest/itam", "1/3", "502 Bad Gateway", "warn"],
-    ["27/11/2026 09:05:02", "Tài sản được cấp phát", "https://hooks.anphat-erp.vn/itam/events", "1/3", "200 OK", "ok"],
-    ["26/11/2026 15:30:44", "Tài sản đổi trạng thái", "https://hooks.anphat-erp.vn/itam/events", "1/3", "200 OK", "ok"],
+    ["27/11/2026 14:12:40", "Lỗ hổng Critical mới", "https://soc.onenet.vn/ingest/itam", "3/3", "Hết thời gian chờ 10 giây", "bad"],
+    ["27/11/2026 14:12:20", "Lỗ hổng Critical mới", "https://soc.onenet.vn/ingest/itam", "2/3", "502 Bad Gateway", "warn"],
+    ["27/11/2026 14:12:10", "Lỗ hổng Critical mới", "https://soc.onenet.vn/ingest/itam", "1/3", "502 Bad Gateway", "warn"],
+    ["27/11/2026 09:05:02", "Tài sản được cấp phát", "https://hooks.onenet-erp.vn/itam/events", "1/3", "200 OK", "ok"],
+    ["26/11/2026 15:30:44", "Tài sản đổi trạng thái", "https://hooks.onenet-erp.vn/itam/events", "1/3", "200 OK", "ok"],
   ];
 
   /* NV-7.3.4: tín hiệu nhận từ HRM */
@@ -1015,9 +1015,9 @@
     const secret = (name, label) => M.field(label, M.input(name, { type: "password", ph: c.fields.length ? "Để trống nếu giữ giá trị cũ" : "" }), { hint: "Không hiện lại sau khi lưu" });
     const bodies = {
       email: `<div class="row">${M.radio("auth", "smtp", "SMTP tài khoản và mật khẩu", true)}${M.radio("auth", "oauth", "OAuth2 (Microsoft 365)", false)}</div>
-        <div class="grid g2">${M.field("Máy chủ SMTP", M.input("host", { value: "smtp.anphat.vn" }), { req: true })}${M.field("Cổng", M.select("port", [["587", "587 - STARTTLS"], ["465", "465 - SSL"], ["25", "25 - không mã hóa"]], "587"))}</div>
+        <div class="grid g2">${M.field("Máy chủ SMTP", M.input("host", { value: "smtp.onenet.vn" }), { req: true })}${M.field("Cổng", M.select("port", [["587", "587 - STARTTLS"], ["465", "465 - SSL"], ["25", "25 - không mã hóa"]], "587"))}</div>
         <div class="grid g2">${M.field("Tài khoản gửi", M.input("user", { value: "itam-noreply@onenet.vn" }))}${secret("pass", "Mật khẩu")}</div>
-        ${M.field("Tên người gửi", M.input("from", { value: "ITAM An Phát" }))}`,
+        ${M.field("Tên người gửi", M.input("from", { value: "ITAM OneNet" }))}`,
       teams: secret("url", "Webhook URL của kênh Teams"),
       slack: `${secret("token", "Bot token")}${M.field("Kênh nhận", M.input("channel", { ph: "#it-canh-bao" }))}`,
       telegram: `${secret("token", "Bot token")}${M.field("Chat ID", M.input("chat", { value: "-1002233445566" }))}`,
@@ -1063,7 +1063,7 @@
       return M.page({
         title: "SSO & danh bạ",
         codes: ["NV-7.3.1"],
-        actions: can ? M.btn("Kiểm tra kết nối", { msg: "Kết nối tới ldaps://dc01.anphat.local:636 thành công (đọc được 214 người)." }) + M.btn("Đồng bộ ngay", { primary: true, icon: "refresh", msg: "Đã bắt đầu đồng bộ danh bạ. Kết quả hiện ở bảng Lịch sử đồng bộ." }) : "",
+        actions: can ? M.btn("Kiểm tra kết nối", { msg: "Kết nối tới ldaps://dc01.onenet.local:636 thành công (đọc được 214 người)." }) + M.btn("Đồng bộ ngay", { primary: true, icon: "refresh", msg: "Đã bắt đầu đồng bộ danh bạ. Kết quả hiện ở bảng Lịch sử đồng bộ." }) : "",
         above: M.cc("CC-20", "Công ty dùng nguồn danh bạ nào? Khi bật SSO thì có giữ luồng tự đăng ký và chờ duyệt hiện nay (NT-1) không? Màn này vẽ theo hướng Active Directory và tạm giữ cả hai luồng."),
         body: `
           <div class="grid g2" style="align-items:start">
@@ -1072,8 +1072,8 @@
                 title: "Nguồn danh bạ",
                 body: `<div class="row" style="margin-bottom:14px">${M.seg("dir-src", [["ad", "Active Directory"], ["ldap", "LDAP"], ["entra", "Microsoft Entra ID"], ["google", "Google Workspace"], ["okta", "Okta"]], "ad")}</div>
                   ${M.kv([
-                    ["Máy chủ", '<span class="mono">ldaps://dc01.anphat.local:636</span>'],
-                    ["Base DN", '<span class="mono">OU=Nhan vien,DC=anphat,DC=local</span>'],
+                    ["Máy chủ", '<span class="mono">ldaps://dc01.onenet.local:636</span>'],
+                    ["Base DN", '<span class="mono">OU=Nhan vien,DC=onenet,DC=local</span>'],
                     ["Tài khoản đọc", '<span class="mono">svc-itam-ldap</span> - mật khẩu <span class="mono">••••••••</span>'],
                     ["Chu kỳ đồng bộ", "Mỗi 4 giờ"],
                   ])}
@@ -1097,9 +1097,9 @@
                 actions: M.pill("Đang tắt", "mute"),
                 body: `<div class="row" style="margin-bottom:12px">${M.radio("proto", "saml", "SAML 2.0", true)}${M.radio("proto", "oidc", "OpenID Connect", false)}</div>
                   ${M.kv([
-                    ["Entity ID", '<span class="mono small">https://itam.anphat.vn/sso/metadata</span>'],
-                    ["ACS URL", '<span class="mono small">https://itam.anphat.vn/sso/acs</span>'],
-                    ["Metadata của IdP", '<span class="mono small">https://adfs.anphat.vn/FederationMetadata/2007-06/FederationMetadata.xml</span>'],
+                    ["Entity ID", '<span class="mono small">https://itam.onenet.vn/sso/metadata</span>'],
+                    ["ACS URL", '<span class="mono small">https://itam.onenet.vn/sso/acs</span>'],
+                    ["Metadata của IdP", '<span class="mono small">https://adfs.onenet.vn/FederationMetadata/2007-06/FederationMetadata.xml</span>'],
                     ["Chứng chỉ IdP", '<span class="mono small">SHA-256 4A:9C:…:E1 - hết hạn 14/03/2028</span>'],
                     ["Tự đăng ký khi có SSO", "Tạm giữ, chờ chốt CC-20"],
                   ])}
@@ -1305,7 +1305,7 @@ X-ITAM-Signature: sha256=9f2c…b71a
               actions: M.pill("Đang hoạt động", "ok"),
               body: M.kv([
                 ["Cách nhận", "HRM gọi webhook vào ITAM, kèm chữ ký"],
-                ["Địa chỉ nhận", '<span class="mono small">https://itam.anphat.vn/api/hrm/events</span>'],
+                ["Địa chỉ nhận", '<span class="mono small">https://itam.onenet.vn/api/hrm/events</span>'],
                 ["Đối chiếu dự phòng", "Đọc danh sách nhân sự lúc 01:00 hằng ngày"],
               ]),
             })}
