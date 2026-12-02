@@ -604,8 +604,35 @@
       }).join("")}</div></div>`;
     }).join("");
     const me = M.me();
-    const unread = M.myNotifications().filter((n) => !n.read).length;
+    const notifs = M.myNotifications();
+    const unread = notifs.filter((n) => !n.read).length;
     const theme = document.documentElement.dataset.theme || "system";
+    /* Hộp thả ở cái chuông: 5 thông báo mới nhất. Bấm một dòng thì mở thứ thông báo nói tới,
+       còn trang Thông báo đầy đủ nằm ở dòng cuối hộp. */
+    const stamp = (n) => { const d = M.parseDate ? M.parseDate(n.at) : null; return d ? d.getTime() : 0; };
+    const latest = notifs.slice().sort((a, b) => stamp(b) - stamp(a)).slice(0, 5);
+    const notifPop = `<details class="pop pop-notif">
+            <summary class="icon-btn" aria-label="Thông báo" title="Thông báo">${M.icon("bell")}${unread ? `<span class="dot">${unread}</span>` : ""}</summary>
+            <div class="pop-panel">
+              <div class="pop-head"><b>Thông báo</b><span class="muted small">${unread ? unread + " chưa đọc" : "Đã đọc hết"}</span></div>
+              ${latest.length ? latest.map((n) => `<a class="pop-item t-${M.esc(n.kind || "mute")} ${n.read ? "" : "unread"}" href="${n.href}" data-act="notif-open" data-arg="${M.esc(n.id)}">
+                <span class="mark"></span>
+                <span><b>${M.esc(n.title)}</b><span class="sub">${M.esc(n.body)}</span><time>${M.esc(n.at)}</time></span>
+              </a>`).join("") : `<p class="pop-empty muted">Không có thông báo nào.</p>`}
+              <a class="pop-foot" href="#/notifications">Xem tất cả thông báo</a>
+            </div>
+          </details>`;
+    /* Hộp thả ở tài khoản: Cài đặt và Đăng xuất (màu đỏ). */
+    const userPop = `<details class="pop pop-user">
+            <summary class="user-chip" title="Tài khoản">${M.avatar(me.user)}<span class="who"><b>${M.esc(me.user)}</b><span>${M.esc(me.label)}</span></span>${M.icon("chevron", "caret")}</summary>
+            <div class="pop-panel">
+              <div class="pop-who"><b>${M.esc(me.user)}</b><span class="muted small">${M.esc(me.label)}</span></div>
+              <nav class="pop-menu" aria-label="Tài khoản">
+                <a href="#/settings">${M.icon("sliders")}Cài đặt</a>
+                <a class="danger" href="#/login">${M.icon("logout")}Đăng xuất</a>
+              </nav>
+            </div>
+          </details>`;
     return `<div class="app">
       <aside class="side" aria-label="Điều hướng chính">
         <a class="side-brand" href="#/"><span class="tape tape-lg">ITAM</span><span class="brand-sub">Tài sản &amp;<br>dịch vụ CNTT</span></a>
@@ -618,9 +645,8 @@
           <span class="spacer"></span>
           ${M.role === "employee" ? "" : `<select class="unit" data-unit aria-label="Đơn vị đang xem" title="NT-3: chỉ thấy dữ liệu của đơn vị được gán">${M.map((M.data.orgUnits || []).filter((u) => u.level < 2), (u) => `<option ${u.id === "u0" ? "selected" : ""}>${"  ".repeat(u.level)}${M.esc(u.name)}</option>`)}</select>`}
           <button type="button" class="icon-btn" data-theme-cycle title="Giao diện: ${theme === "dark" ? "Tối" : theme === "light" ? "Sáng" : "Theo hệ thống"}" aria-label="Đổi giao diện sáng tối">${M.icon(theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor")}</button>
-          <a class="icon-btn" href="#/notifications" aria-label="Thông báo">${M.icon("bell")}${unread ? `<span class="dot">${unread}</span>` : ""}</a>
-          <a class="user-chip" href="#/settings" title="Cài đặt tài khoản">${M.avatar(me.user)}<span class="who"><b>${M.esc(me.user)}</b><span>${M.esc(me.label)}</span></span></a>
-          <a class="icon-btn" href="#/login" title="Đăng xuất" aria-label="Đăng xuất">${M.icon("logout")}</a>
+          ${notifPop}
+          ${userPop}
         </header>
         <main class="content ${def.narrow ? "narrow" : ""}">${body}</main>
       </div>
@@ -637,6 +663,8 @@
 
   document.addEventListener("click", (ev) => {
     const t = ev.target;
+    /* Hộp thả ở thanh trên: bấm ra ngoài thì đóng, bấm một dòng bên trong cũng đóng. */
+    document.querySelectorAll("details.pop[open]").forEach((d) => { if (!d.contains(t) || t.closest(".pop-panel a")) d.open = false; });
     const close = t.closest("[data-close-modal]");
     if (close) {
       /* Nền tối chỉ đóng khi bấm đúng vào nền; nút Hủy/X đóng ngay. */
@@ -765,7 +793,7 @@
   });
 
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") M.closeModal();
+    if (ev.key === "Escape") { M.closeModal(); document.querySelectorAll("details.pop[open]").forEach((d) => { d.open = false; }); }
     if (ev.key === "/" && !ev.target.closest("input, textarea, select")) {
       const s = document.querySelector(".global-search input");
       if (s) { ev.preventDefault(); s.focus(); }

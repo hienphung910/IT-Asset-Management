@@ -360,7 +360,7 @@
   });
   M.action("seg:notif", (v) => M.go("notifications" + (v === "unread" ? "?f=unread" : "")));
   M.action("notif-all", () => { M.myNotifications().forEach((n) => (n.read = true)); M.refresh(); return "Đã đánh dấu tất cả là đã đọc."; });
-  M.action("notif-open", (el, id) => { const n = D.notifications.find((x) => x.id === id); n.read = true; location.hash = n.href; });
+  M.action("notif-open", (el, id) => { const n = D.notifications.find((x) => x.id === id); n.read = true; if (location.hash === n.href) M.refresh(); else location.hash = n.href; });
 
   /* =====================================================================
      Tìm kiếm toàn cục (NT-7)
