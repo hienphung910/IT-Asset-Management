@@ -379,8 +379,8 @@
     return `${M.codeChips(["NV-5.1.2", "NV-5.2.1", "NV-5.3.2", "NV-5.1.3", "NV-5.1.4"])}
       <div class="grid g2">
       ${M.panel({ title: "Mua sắm", body: M.kv([
-        ["Nhà cung cấp", v ? `<a href="#/vendors/${v.id}">${M.esc(v.name)}</a>` : null],
-        ["Đơn mua", pu.po ? `<a class="mono" href="#/purchases/${M.esc(pu.po)}">${M.esc(pu.po)}</a>` : null],
+        ["Nhà cung cấp", v ? (M.canOpen("vendors/" + v.id) ? `<a href="#/vendors/${v.id}">${M.esc(v.name)}</a>` : M.esc(v.name)) : null],
+        ["Đơn mua", pu.po ? (M.canOpen("purchases/" + pu.po) ? `<a class="mono" href="#/purchases/${M.esc(pu.po)}">${M.esc(pu.po)}</a>` : `<span class="mono">${M.esc(pu.po)}</span>`) : null],
         ["Ngày mua", pu.date ? M.esc(pu.date) : null],
         ["Giá mua", showCost ? (pu.cost ? `<span class="mono">${M.money(pu.cost)}</span>` : null) : '<span class="muted">Ẩn</span>'],
         ["Giá trị còn lại", !showCost ? '<span class="muted">Ẩn</span>' : res ? `<span class="mono">${M.money(res.value)}</span> <span class="small muted">- đã dùng ${res.months}/${res.depMonths} tháng</span>` : '<span class="muted">Chưa đủ dữ liệu</span>'],
@@ -422,7 +422,7 @@
         </div>
         <div class="stack">
           ${M.assetLabel(a)}
-          <div class="row">${M.btn("In tem", { icon: "printer", msg: "Mockup: in riêng tem này, rộng 80 mm." })}${M.btn("In nhiều tem", { href: "#/labels?ids=" + a.id, ghost: true })}</div>
+          <div class="row">${M.btn("In tem", { icon: "printer", msg: "Mockup: in riêng tem này, rộng 80 mm." })}${M.canOpen("labels") ? M.btn("In nhiều tem", { href: "#/labels?ids=" + a.id, ghost: true }) : ""}</div>
           ${hos.length ? M.panel({ title: "Biên bản", flush: true, body: M.table({ cols: [{ h: "Số", r: (h) => `<span class="mono small">${M.esc(h.id)}</span>` }, { h: "Loại", r: (h) => M.esc(M.HANDOVER_KIND[h.kind]) }, { h: "", r: (h) => statusPill(h) }], rows: hos, href: (h) => "#/handovers/" + h.id }) }) : ""}
         </div></div>`;
       const nT = list("tickets").filter((t) => (t.assetIds || []).includes(a.id)).length;

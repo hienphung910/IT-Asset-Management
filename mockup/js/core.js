@@ -265,6 +265,7 @@
     info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5h.01",
     menu: "M3 6h18M3 12h18M3 18h18",
     moon: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z",
+    monitor: "M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 20h8M12 16v4",
     sun: "M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
     link: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1",
     qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2",
@@ -351,11 +352,17 @@
     </section>`;
 
   /* Bảng: M.table({ id, cols: [{ h, r: row => html, cls }], rows, href: row => "#/...", empty, select }) */
+  /* Dòng bảng chỉ bấm được khi vai trò đang xem mở được màn đích (xem M.canOpen). */
+  const rowHref = (o, r, i) => {
+    if (!o.href) return "";
+    const u = o.href(r, i);
+    return u && (!/^#\//.test(u) || M.canOpen(u)) ? `data-href="${u}"` : "";
+  };
   M.table = (o) => {
     const rows = o.rows || [];
     const head = `<tr>${o.select ? `<th class="chk"><input type="checkbox" data-check-all="${o.id}" aria-label="Chọn tất cả"></th>` : ""}${o.cols.map((c) => `<th class="${c.cls || ""}">${c.h}</th>`).join("")}</tr>`;
     const body = rows.length
-      ? rows.map((r, i) => `<tr ${o.href ? `data-href="${o.href(r, i)}"` : ""}>${o.select ? `<td class="chk"><input type="checkbox" data-row-check="${o.id}" value="${M.esc(r.id ?? i)}" aria-label="Chọn dòng"></td>` : ""}${o.cols.map((c) => `<td class="${c.cls || ""}">${c.r(r, i)}</td>`).join("")}</tr>`).join("")
+      ? rows.map((r, i) => `<tr ${rowHref(o, r, i)}>${o.select ? `<td class="chk"><input type="checkbox" data-row-check="${o.id}" value="${M.esc(r.id ?? i)}" aria-label="Chọn dòng"></td>` : ""}${o.cols.map((c) => `<td class="${c.cls || ""}">${c.r(r, i)}</td>`).join("")}</tr>`).join("")
       : `<tr><td colspan="${o.cols.length + (o.select ? 1 : 0)}">${M.empty(o.empty || "Không có dữ liệu.")}</td></tr>`;
     return `<div class="table-scroll"><table ${o.id ? `id="${o.id}"` : ""}><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
   };
@@ -527,6 +534,12 @@
     const roles = def.roles || (def.nav && M.navItem(def.nav) && M.navItem(def.nav).roles) || ALL;
     return roles.includes(M.role);
   }
+  /* Vai trò đang xem có mở được màn ở đường dẫn này không. Link nằm trong trang hỏi hàm này trước khi vẽ,
+     để không dẫn người dùng tới màn "Không có quyền xem". */
+  M.canOpen = (path) => {
+    const hit = match(String(path).replace(/^#?\//, "").split("?")[0]);
+    return !!hit && allowed(hit.s.def);
+  };
 
   let lastPath = null;
   function render(keepScroll) {
@@ -604,7 +617,7 @@
           <form class="global-search" data-form="global-search" role="search">${M.icon("search")}<input type="search" name="q" placeholder="Tìm serial, IP, nhân viên, mã ticket…" aria-label="Tìm kiếm toàn hệ thống"><kbd>/</kbd></form>
           <span class="spacer"></span>
           ${M.role === "employee" ? "" : `<select class="unit" data-unit aria-label="Đơn vị đang xem" title="NT-3: chỉ thấy dữ liệu của đơn vị được gán">${M.map((M.data.orgUnits || []).filter((u) => u.level < 2), (u) => `<option ${u.id === "u0" ? "selected" : ""}>${"  ".repeat(u.level)}${M.esc(u.name)}</option>`)}</select>`}
-          <button type="button" class="icon-btn" data-theme-cycle title="Giao diện: ${theme === "dark" ? "Tối" : theme === "light" ? "Sáng" : "Theo hệ thống"}" aria-label="Đổi giao diện sáng tối">${M.icon(theme === "dark" ? "moon" : "sun")}</button>
+          <button type="button" class="icon-btn" data-theme-cycle title="Giao diện: ${theme === "dark" ? "Tối" : theme === "light" ? "Sáng" : "Theo hệ thống"}" aria-label="Đổi giao diện sáng tối">${M.icon(theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor")}</button>
           <a class="icon-btn" href="#/notifications" aria-label="Thông báo">${M.icon("bell")}${unread ? `<span class="dot">${unread}</span>` : ""}</a>
           <a class="user-chip" href="#/settings" title="Cài đặt tài khoản">${M.avatar(me.user)}<span class="who"><b>${M.esc(me.user)}</b><span>${M.esc(me.label)}</span></span></a>
           <a class="icon-btn" href="#/login" title="Đăng xuất" aria-label="Đăng xuất">${M.icon("logout")}</a>

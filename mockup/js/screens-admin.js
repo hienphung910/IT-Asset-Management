@@ -514,8 +514,8 @@
                 { h: "Danh mục", cls: "cell-name", r: (c) => M.esc(c.name) + (c.inactive ? ` ${M.pill("Ngừng dùng", "mute")}` : "") },
                 { h: "Model", cls: "right", r: (c) => `<span class="mono">${modelsOf(c).length}</span>` },
                 { h: "Tài sản", cls: "right", r: (c) => `<span class="mono">${assetsOf(c).length}</span>` },
-                { h: "Khấu hao", r: (c) => (c.depMonths ? `<a href="#/depreciation">${M.esc(c.depMonths)} tháng - đường thẳng</a>` : '<span class="muted">Chưa đặt</span>') },
-                { h: "Điều khoản sử dụng", cls: "wrap", r: (c) => { const t = c.termsId ? M.find("terms", c.termsId) : null; return t ? `<a href="#/terms">${M.esc(t.name)}</a> <span class="muted small">bản ${M.esc(t.version)}</span>` : '<span class="muted">Không gắn</span>'; } },
+                { h: "Khấu hao", r: (c) => (c.depMonths ? (M.canOpen("depreciation") ? `<a href="#/depreciation">${M.esc(c.depMonths)} tháng - đường thẳng</a>` : `${M.esc(c.depMonths)} tháng - đường thẳng`) : '<span class="muted">Chưa đặt</span>') },
+                { h: "Điều khoản sử dụng", cls: "wrap", r: (c) => { const t = c.termsId ? M.find("terms", c.termsId) : null; return t ? `${M.canOpen("terms") ? `<a href="#/terms">${M.esc(t.name)}</a>` : M.esc(t.name)} <span class="muted small">bản ${M.esc(t.version)}</span>` : '<span class="muted">Không gắn</span>'; } },
                 { h: "", cls: "right", r: (c) => M.can("catalog.edit") ? `<span class="row" style="justify-content:flex-end">${M.btn("Sửa", { sm: true, modal: "cat-form", arg: c.id })}${c.inactive ? M.btn("Dùng lại", { sm: true, ghost: true, act: "cat-toggle", arg: c.id }) : M.btn("Ngừng dùng", { sm: true, ghost: true, act: "cat-toggle", arg: c.id, confirm: `Ngừng dùng danh mục "${c.name}"? Tài sản đang thuộc danh mục giữ nguyên; danh mục không còn trong danh sách chọn khi thêm tài sản.` })}</span>` : "" },
               ],
             })}

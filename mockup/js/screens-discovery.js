@@ -998,7 +998,7 @@
         title: "Thiết bị lâu không thấy",
         sub: `Tài sản không nguồn nào thấy quá ${e(D.unseenDays)} ngày.`,
         codes: ["NV-1.4.3"],
-        actions: M.btn(`Ngưỡng: ${D.unseenDays} ngày`, { icon: "sliders", modal: "unseen-days", perm: "asset.status" }) + M.btn("Đối chiếu với đợt kiểm kê", { href: "#/stocktakes" }),
+        actions: M.btn(`Ngưỡng: ${D.unseenDays} ngày`, { icon: "sliders", modal: "unseen-days", perm: "asset.status" }) + (M.canOpen("stocktakes") ? M.btn("Đối chiếu với đợt kiểm kê", { href: "#/stocktakes" }) : ""),
         body: `${M.panel({ title: `Lâu không thấy (${rows.length})`, flush: true, body: M.table({
           id: "unseen",
           cols: [

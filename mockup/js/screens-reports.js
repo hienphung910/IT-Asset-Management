@@ -105,7 +105,7 @@
       return { stats: [{ label: "Số lần bàn giao", value: rows.length, tone: "info" }, { label: "Chưa ký hoặc quá hạn", value: rows.filter((h) => h.status === "pending" || h.status === "overdue").length, tone: "warn" }],
         cols: [
           { h: "Thời điểm", r: (h) => `<span class="mono small">${M.esc(h.createdAt)}</span>` },
-          { h: "Biên bản", r: (h) => `<a class="mono" href="#/handovers/${M.esc(h.id)}">${M.esc(h.id)}</a>` },
+          { h: "Biên bản", r: (h) => (M.canOpen("handovers/" + h.id) ? `<a class="mono" href="#/handovers/${M.esc(h.id)}">${M.esc(h.id)}</a>` : `<span class="mono">${M.esc(h.id)}</span>`) },
           { h: "Loại", r: (h) => M.esc(M.HANDOVER_KIND[h.kind]) },
           { h: "Nhân viên", r: (h) => M.esc((M.emp(h.employeeId) || {}).name || "") },
           { h: "Tài sản", cls: "wrap", r: (h) => `<span class="row">${h.assetIds.map((id) => { const a = M.asset(id); return a ? M.tape(a.tag, a.id) : ""; }).join("")}</span>` },

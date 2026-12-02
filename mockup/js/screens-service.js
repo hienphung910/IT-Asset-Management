@@ -610,7 +610,7 @@
           ["Tiếp nhận", `${esc(t.channel)} - <span class="mono">${esc(t.created)}</span>`],
           t.resolvedAt ? ["Giải quyết lúc", `<span class="mono">${esc(t.resolvedAt)}</span>`] : null,
           pb ? ["Vấn đề gốc", `<a href="#/problems/${esc(pb.id)}" class="mono">${esc(pb.id)}</a>`] : null,
-          ch ? ["Phát sinh sau thay đổi", `<a href="#/changes/${esc(ch.id)}" class="mono">${esc(ch.id)}</a>`] : null,
+          ch ? ["Phát sinh sau thay đổi", M.canOpen("changes/" + ch.id) ? `<a href="#/changes/${esc(ch.id)}" class="mono">${esc(ch.id)}</a>` : `<span class="mono">${esc(ch.id)}</span>`] : null,
           kb ? ["Bài tri thức", `<a href="#/kb/${esc(kb.id)}" class="mono" title="${esc(kb.title)}">${esc(kb.id)}</a>`] : null,
         ]),
       });
@@ -1012,7 +1012,7 @@
             ["Nguyên nhân gốc", x.rootCause ? plain(esc(x.rootCause)) : '<span class="muted">Chưa xác định</span>'],
             ["Cách xử lý tạm thời", (x.workaround ? plain(esc(x.workaround)) : '<span class="muted">Chưa có</span>') +
               (kb ? `<div style="margin-top:8px"><a href="#/kb/${esc(kb.id)}">${esc(kb.id)} - ${esc(kb.title)}</a> ${kb.state === "draft" ? M.pill("Nháp", "mute") : M.pill("Đã xuất bản", "ok")}</div>` : x.workaround ? `<div style="margin-top:8px">${M.btn("Chuyển thành bài tri thức", { sm: true, act: "pb-to-kb", arg: x.id, perm: "kb.write" })}</div>` : "")],
-            ["Giải pháp triệt để", (x.fix ? plain(esc(x.fix)) : '<span class="muted">Chưa có</span>') + (ch ? `<div style="margin-top:8px"><a href="#/changes/${esc(ch.id)}">${esc(ch.id)} - ${esc(ch.title)}</a> ${M.pill(...CH_ST[ch.status])}</div>` : "")],
+            ["Giải pháp triệt để", (x.fix ? plain(esc(x.fix)) : '<span class="muted">Chưa có</span>') + (ch ? `<div style="margin-top:8px">${M.canOpen("changes/" + ch.id) ? `<a href="#/changes/${esc(ch.id)}">${esc(ch.id)} - ${esc(ch.title)}</a>` : `${esc(ch.id)} - ${esc(ch.title)}`} ${M.pill(...CH_ST[ch.status])}</div>` : "")],
           ]) })}
           ${M.panel({ title: `Sự cố gắn kèm (${incs.length})`, flush: true, actions: work ? M.btn("Gắn thêm sự cố", { sm: true, icon: "link", modal: "pb-link", arg: x.id }) : "", body: M.table({ id: "pb-inc", rows: incs, href: (t) => "#/tickets/" + t.id, empty: "Chưa gắn sự cố nào.", cols: subTicketCols("Mã", "Yêu cầu", "Trạng thái", "Người xử lý") }) })}
         </div><div class="stack">
