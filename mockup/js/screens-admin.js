@@ -193,11 +193,12 @@
           ${M.stats([
             { label: "Đang làm", value: cnt("active"), tone: "ok" },
             { label: "Sắp nghỉ", value: cnt("leaving"), tone: "warn" },
+            { label: "Đình chỉ", value: cnt("suspended"), tone: "bad" },
             { label: "Chưa có tài khoản", value: D.employees.filter((e) => !linked.has(e.id)).length, tone: "info" },
           ])}
           <section class="panel flush">
             ${M.toolbar(`${M.searchBox("emp-table", "Tìm theo mã hoặc họ tên")}
-              ${M.select("f-status", [["", "Mọi trạng thái"], ["active", "Đang làm"], ["leaving", "Sắp nghỉ"], ["left", "Đã nghỉ"]], empF.status, { attrs: 'data-change="emp-filter" data-key="status" aria-label="Lọc theo trạng thái"' })}
+              ${M.select("f-status", [["", "Mọi trạng thái"], ["active", "Đang làm"], ["leaving", "Sắp nghỉ"], ["suspended", "Đình chỉ"], ["left", "Đã nghỉ"]], empF.status, { attrs: 'data-change="emp-filter" data-key="status" aria-label="Lọc theo trạng thái"' })}
               ${M.select("f-dept", [["", "Mọi phòng ban"]].concat(D.departments.map((d) => [d.id, d.name])), empF.dept, { attrs: 'data-change="emp-filter" data-key="dept" aria-label="Lọc theo phòng ban"' })}`)}
             ${M.table({
               id: "emp-table",
@@ -273,6 +274,100 @@
     };
   });
 
+  /* Những gì khiến hồ sơ nhân viên không xóa được: còn giữ đồ, đã có lịch sử, hoặc đang được nơi khác trỏ tới.
+     Rỗng thì xóa hẳn được (hồ sơ tạo thừa, tạo trùng); còn lại chỉ đình chỉ hoặc đánh dấu nghỉ. */
+  const empHistory = (e) => {
+    const out = [];
+    const held = heldAssets(e.id).length, accs = accHeld(e.id).length, seats = seatsOf(e.id).length;
+    if (held) out.push(`Đang giữ ${held} tài sản`);
+    if (accs) out.push(`Đang giữ ${accs} loại phụ kiện`);
+    if (seats) out.push(`Đang gắn ${seats} ghế bản quyền`);
+    const hos = D.handovers.filter((h) => h.employeeId === e.id || h.fromEmployeeId === e.id).length;
+    if (hos) out.push(`Có ${hos} biên bản bàn giao`);
+    const tks = (D.tickets || []).filter((t) => t.requesterId === e.id || t.assigneeId === e.id).length;
+    if (tks) out.push(`Có ${tks} yêu cầu hỗ trợ`);
+    const aps = (D.approvals || []).filter((a) => a.approverId === e.id || a.nextApproverId === e.id).length;
+    if (aps) out.push(`Là người duyệt của ${aps} phiếu`);
+    const logged = Object.values(D.custody || {}).some((rows) => rows.some((r) => (r.title || "").includes(e.name) && !D.employees.some((x) => x !== e && x.name === e.name)));
+    if (logged) out.push("Có tên trong nhật ký lưu ký tài sản");
+    const reports = D.employees.filter((x) => x.managerId === e.id).length;
+    if (reports) out.push(`Đang là quản lý trực tiếp của ${reports} người`);
+    const acc = D.users.find((u) => u.employeeId === e.id);
+    if (acc) out.push(`Đang nối với tài khoản ${acc.username}`);
+    return out;
+  };
+  const todayVN = () => "27/11/2026"; // ngày "hôm nay" cố định của dữ liệu mẫu, như NOW ở các màn khác
+
+  M.defModal("emp-suspend", (id) => {
+    const e = M.emp(id);
+    const acc = D.users.find((u) => u.employeeId === e.id && u.status === "active");
+    const held = heldAssets(id).length + accHeld(id).length;
+    return {
+      title: "Đình chỉ nhân viên: " + e.name,
+      submit: "Đình chỉ", danger: true,
+      body: `${M.note("Người bị đình chỉ không được cấp phát tài sản mới. Hồ sơ và lịch sử giữ nguyên; mở lại được bất cứ lúc nào.", "info")}
+        ${held ? M.note(`Người này còn giữ <b>${held}</b> món. Đình chỉ không tự thu hồi; nếu cần thì thu hồi riêng.`, "warn") : ""}
+        ${M.field("Lý do", M.textarea("reason", "", { ph: "Ví dụ: tạm đình chỉ chờ xử lý kỷ luật, nghỉ dài hạn không lương…" }), { req: true })}
+        ${acc ? (M.can("user.manage")
+          ? M.checkbox("lock", `Khóa luôn tài khoản đăng nhập ${acc.username}`, true)
+          : M.note(`Tài khoản <b>${M.esc(acc.username)}</b> vẫn đăng nhập được. Chỉ Quản trị hệ thống khóa được tài khoản.`, "warn")) : ""}`,
+      onSubmit(d, form) {
+        const reason = (d.reason || "").trim();
+        if (!reason) return M.invalid(form, "reason", "Chưa nhập lý do đình chỉ.");
+        e.suspend = { prev: e.status, reason, at: todayVN(), by: M.me().user, lockedAccount: null };
+        e.status = "suspended";
+        if (acc && d.lock) { acc.status = "disabled"; e.suspend.lockedAccount = acc.id; }
+        return `Đã đình chỉ ${e.name}` + (e.suspend.lockedAccount ? ` và khóa tài khoản ${acc.username}` : "");
+      },
+    };
+  });
+
+  M.defModal("emp-unsuspend", (id) => {
+    const e = M.emp(id);
+    const s = e.suspend || {};
+    const acc = s.lockedAccount ? D.users.find((u) => u.id === s.lockedAccount && u.status === "disabled") : null;
+    return {
+      title: "Mở đình chỉ: " + e.name,
+      submit: "Mở đình chỉ",
+      body: `<p>Đình chỉ từ ${M.esc(s.at || "")}${s.reason ? `, lý do: ${M.esc(s.reason)}` : ""}.</p>
+        ${acc ? (M.can("user.manage")
+          ? M.checkbox("unlock", `Mở khóa tài khoản ${acc.username} (đã khóa cùng lúc đình chỉ)`, true)
+          : M.note(`Tài khoản <b>${M.esc(acc.username)}</b> vẫn đang khóa. Nhờ Quản trị hệ thống mở khóa.`, "warn")) : ""}`,
+      onSubmit(d) {
+        e.status = s.prev && s.prev !== "suspended" ? s.prev : "active";
+        delete e.suspend;
+        if (acc && d.unlock) acc.status = "active";
+        return `Đã mở đình chỉ cho ${e.name}` + (acc && d.unlock ? ` và mở khóa tài khoản ${acc.username}` : "");
+      },
+    };
+  });
+
+  M.defModal("emp-delete", (id) => {
+    const e = M.emp(id);
+    const why = empHistory(e);
+    if (why.length) {
+      return {
+        title: "Không xóa được hồ sơ " + e.code,
+        submit: false, cancelLabel: "Đóng",
+        body: `<p>Hồ sơ <b>${M.esc(e.name)}</b> đã có dữ liệu liên quan, xóa đi sẽ làm mất lịch sử:</p>
+          <ul>${why.map((w) => `<li>${M.esc(w)}</li>`).join("")}</ul>
+          <p class="muted">Dùng <b>Đình chỉ</b> nếu tạm ngừng, hoặc <b>Đánh dấu nghỉ</b> nếu đã nghỉ việc.</p>`,
+      };
+    }
+    return {
+      title: "Xóa hồ sơ " + e.code,
+      submit: "Xóa hẳn", danger: true,
+      body: `${M.note(`Hồ sơ <b>${M.esc(e.name)}</b> chưa giữ tài sản, chưa có biên bản, yêu cầu hay tài khoản nào. Xóa xong không khôi phục được.`, "warn")}
+        ${M.field(`Gõ mã ${e.code} để xác nhận`, M.input("confirm", { ph: e.code }), { req: true })}`,
+      onSubmit(d, form) {
+        if ((d.confirm || "").trim().toUpperCase() !== e.code.toUpperCase()) return M.invalid(form, "confirm", `Gõ đúng mã ${e.code} để xác nhận xóa.`);
+        D.employees.splice(D.employees.indexOf(e), 1);
+        M.go("employees");
+        return `Đã xóa hồ sơ ${e.code} - ${e.name}`;
+      },
+    };
+  });
+
   /* Trang một nhân viên */
   M.screen("employees/:id", {
     nav: "employees", title: "Nhân viên",
@@ -290,9 +385,13 @@
       const tickets = (D.tickets || []).filter((t) => t.requesterId === e.id);
       const reports = D.employees.filter((x) => x.managerId === e.id);
       const leaving = e.status === "leaving";
-      const banner = leaving
+      const suspended = e.status === "suspended";
+      const twins = D.employees.filter((x) => x !== e && (x.name.toLowerCase() === e.name.toLowerCase() || (e.email && (x.email || "").toLowerCase() === e.email.toLowerCase())));
+      const banner = (leaving
         ? M.note(`HRM báo <b>${M.esc(e.name)}</b> nghỉ việc ngày <b>${M.esc(e.leaveDate || "")}</b>. Thu hồi đủ các món dưới đây theo ticket <a href="#/tickets/T-1047">T-1047</a>.`, "warn")
-        : "";
+        : "")
+        + (suspended && e.suspend ? M.note(`Đình chỉ từ <b>${M.esc(e.suspend.at)}</b> (${M.esc(e.suspend.by)}): ${M.esc(e.suspend.reason)}. Không cấp phát tài sản mới cho người này.`, "bad") : "")
+        + (twins.length ? M.note(`Có hồ sơ khác trùng ${twins.some((x) => x.name.toLowerCase() === e.name.toLowerCase()) ? "họ tên" : "email"}: ${twins.map((x) => `<a href="#/employees/${x.id}">${M.esc(x.code)} - ${M.esc(x.name)}</a>`).join(", ")}. Nếu là tạo trùng, giữ hồ sơ có lịch sử và xóa hồ sơ thừa.`, "warn") : "");
       const assetRows = assets.map((a) => ({ a, sub: "" })).concat(attached.map((a) => ({ a, sub: "Gắn vào " + M.asset(a.holder.id).tag })));
       return M.page({
         back: ["#/employees", "Nhân viên"],
@@ -302,7 +401,10 @@
         actions: [
           M.btn("Sửa", { modal: "emp-form", arg: e.id, perm: "employee.edit", icon: "pen" }),
           e.status !== "left" ? M.btn("Đánh dấu nghỉ", { modal: "emp-leave", arg: e.id, perm: "employee.edit" }) : "",
-          M.can("asset.checkout") ? (e.status === "active" ? M.btn("Cấp phát tài sản", { primary: true, href: "#/assets" }) : M.btn("Cấp phát tài sản", { primary: true, disabled: true, title: "Không cấp phát mới cho người đã có ngày nghỉ." })) : "",
+          suspended ? M.btn("Mở đình chỉ", { modal: "emp-unsuspend", arg: e.id, perm: "employee.edit", icon: "unlock" })
+            : e.status !== "left" ? M.btn("Đình chỉ", { modal: "emp-suspend", arg: e.id, perm: "employee.edit", icon: "lock" }) : "",
+          M.btn("Xóa", { modal: "emp-delete", arg: e.id, roles: ["admin"], danger: true, icon: "trash" }),
+          M.can("asset.checkout") ? (e.status === "active" ? M.btn("Cấp phát tài sản", { primary: true, href: "#/assets" }) : M.btn("Cấp phát tài sản", { primary: true, disabled: true, title: suspended ? "Không cấp phát mới cho người đang bị đình chỉ." : "Không cấp phát mới cho người đã có ngày nghỉ." })) : "",
         ].join(""),
         body: `${banner}
           <div class="side-layout">

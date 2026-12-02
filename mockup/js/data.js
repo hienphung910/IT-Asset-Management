@@ -77,7 +77,7 @@
     { id: "m12", maker: "Dell Inc.", name: "20UES1K600", cat: null, dirty: true },
   ];
 
-  /* Nhân viên. status: active | leaving (HRM đã báo ngày nghỉ) | left */
+  /* Nhân viên. status: active | leaving (HRM đã báo ngày nghỉ) | suspended (đình chỉ, có thể mở lại) | left */
   D.employees = [
     { id: "e1", code: "NV0012", name: "Nguyễn Văn Bình", email: "binh.nv@onenet.vn", dept: "d3", managerId: "e11", status: "active", unit: "u1" },
     { id: "e2", code: "NV0018", name: "Hoàng Thị Mai", email: "mai.ht@onenet.vn", dept: "d4", managerId: "e20", status: "active", unit: "u1" },
@@ -99,10 +99,12 @@
     { id: "e18", code: "NV0038", name: "Nguyễn Đức Anh", email: "anh.nd@onenet.vn", dept: "d2", managerId: "e15", status: "active", unit: "u1" },
     { id: "e19", code: "NV0044", name: "Vũ Thanh Hương", email: "huong.vt@onenet.vn", dept: "d1", managerId: "e20", status: "active", unit: "u1" },
     { id: "e20", code: "NV0001", name: "Đinh Quang Minh", email: "minh.dq@onenet.vn", dept: "d1", managerId: null, status: "active", unit: "u0" },
+    /* Hồ sơ tạo trùng với e10 khi nhập từ tệp thiếu email: chưa có lịch sử nên xóa được */
+    { id: "e21", code: "NV0072", name: "Bùi Gia Huy", email: "", dept: "d2", managerId: "e15", status: "active", unit: "u1" },
   ];
   M.emp = (id) => M.find("employees", id);
   M.dept = (id) => M.find("departments", id);
-  M.EMP_STATUS = { active: ["Đang làm", "ok"], leaving: ["Sắp nghỉ", "warn"], left: ["Đã nghỉ", "mute"] };
+  M.EMP_STATUS = { active: ["Đang làm", "ok"], leaving: ["Sắp nghỉ", "warn"], suspended: ["Đình chỉ", "bad"], left: ["Đã nghỉ", "mute"] };
 
   /* NT-1, NT-2: tài khoản đăng nhập. status: pending | active | disabled */
   D.users = [
