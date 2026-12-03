@@ -1319,7 +1319,7 @@
             ["Người duyệt", esc(ename(c.approverId)) + (c.approvedAt ? ` - <span class="mono">${esc(c.approvedAt)}</span>` : "")],
             c.cve ? ["Lỗ hổng", `<a href="#/vulns/${esc(c.cve)}" class="mono">${esc(c.cve)}</a>`] : null,
             c.problemId ? ["Vấn đề gốc", `<a href="#/problems/${esc(c.problemId)}" class="mono">${esc(c.problemId)}</a>`] : null,
-            dep ? ["Đợt triển khai", `<a href="#/deployments/${esc(dep)}" class="mono">${esc(dep)}</a>`] : null,
+            dep ? ["Đợt triển khai", M.canOpen("deployments/" + dep) ? `<a href="#/deployments/${esc(dep)}" class="mono">${esc(dep)}</a>` : `<span class="mono">${esc(dep)}</span>`] : null,
             c.result ? ["Kết quả", esc(c.result)] : null,
             c.rejectReason ? ["Lý do từ chối", esc(c.rejectReason)] : null,
           ]) })}

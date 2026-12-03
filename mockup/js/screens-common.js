@@ -386,6 +386,8 @@
           groups.push(["Yêu cầu của tôi", list("tickets").filter((t) => t.requesterId === M.me().employeeId && has(t.id, t.title)).map((t) => ["#/portal/requests", `<b class="mono">${M.esc(t.id)}</b> ${M.esc(t.title)}`, ""])]);
         }
       }
+      /* Bỏ kết quả dẫn tới màn mà vai trò này không được mở (ví dụ Nhà cung cấp với Hạ tầng, Helpdesk) */
+      groups.forEach((g) => { g[1] = g[1].filter((it) => M.canOpen(it[0])); });
       const total = groups.reduce((s, g) => s + g[1].length, 0);
       return M.page({
         title: raw ? `Kết quả cho "${M.esc(raw)}"` : "Tìm kiếm",

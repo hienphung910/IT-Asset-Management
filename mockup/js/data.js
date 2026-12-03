@@ -47,7 +47,8 @@
   M.locPath = (id) => {
     const parts = [];
     let l = M.find("locations", id);
-    while (l) { parts.unshift(l.name); l = l.parent ? M.find("locations", l.parent) : null; }
+    const seen = new Set(); // chặn vòng lặp nếu dữ liệu lỡ có vòng
+    while (l && !seen.has(l.id)) { seen.add(l.id); parts.unshift(l.name); l = l.parent ? M.find("locations", l.parent) : null; }
     return parts.join(" › ");
   };
 

@@ -296,6 +296,8 @@
   M.btn = (label, o = {}) => {
     if (o.perm && !M.can(o.perm)) return "";
     if (o.roles && !o.roles.includes(M.role)) return "";
+    /* Nút dẫn tới màn mà vai trò này không được mở thì không vẽ, để không ai bấm vào màn "Không có quyền xem" */
+    if (o.href && /^#\//.test(o.href) && !M.canOpen(o.href)) return "";
     const cls = ["btn", o.primary && "btn-primary", o.danger && "btn-danger", o.ghost && "btn-ghost", o.sm && "btn-sm", o.cls].filter(Boolean).join(" ");
     const inner = (o.icon ? M.icon(o.icon) : "") + M.esc(label);
     const data = [

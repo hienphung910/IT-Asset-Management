@@ -155,7 +155,7 @@
         body: `${legend}
           <section class="panel flush">
             ${M.toolbar(filters)}
-            ${M.bulkbar("assets-table", M.btn("In tem đã chọn", { sm: true, act: "bulk-label", icon: "printer" }) + M.btn("Xuất Excel", { sm: true, msg: "Mockup: tải tệp tai-san.xlsx gồm các dòng đã chọn." }))}
+            ${M.bulkbar("assets-table", M.btn("In tem đã chọn", { sm: true, act: "bulk-label", icon: "printer", roles: ["admin", "asset"] }) + M.btn("Xuất Excel", { sm: true, msg: "Mockup: tải tệp tai-san.xlsx gồm các dòng đã chọn." }))}
             ${M.table({
               id: "assets-table", select: true,
               cols: [

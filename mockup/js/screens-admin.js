@@ -533,6 +533,8 @@
 
   /* ===================== NT-4: Vị trí dạng cây ===================== */
   const LOC_KINDS = ["Tòa nhà", "Tầng", "Phòng", "Tủ rack", "Kho"];
+  /* id có nằm trong nhánh của rootId không (kể cả chính rootId): dùng để không cho đặt vị trí vào nhánh con của nó */
+  const inSubtree = (id, rootId) => { const seen = new Set(); let x = M.find("locations", id); while (x && !seen.has(x.id)) { if (x.id === rootId) return true; seen.add(x.id); x = x.parent ? M.find("locations", x.parent) : null; } return false; };
   const locTree = () => {
     const out = [];
     const walk = (parent, level) => D.locations.filter((l) => (l.parent || null) === parent).forEach((l) => { out.push({ l, level }); walk(l.id, level + 1); });
@@ -584,11 +586,12 @@
           ${M.field("Loại", M.select("kind", LOC_KINDS, l ? l.kind : nextKind))}
           ${M.field("Đơn vị", M.select("unit", D.orgUnits.filter((u) => u.level > 0).map((u) => [u.id, u.name]), l ? l.unit : parent ? parent.unit : "u1"))}
         </div>
-        ${M.field("Thuộc vị trí", M.select("parent", D.locations.filter((x) => !l || x.id !== l.id).map((x) => [x.id, M.locPath(x.id)]), parentId, { blank: "Gốc (tòa nhà)" }))}`,
+        ${M.field("Thuộc vị trí", M.select("parent", D.locations.filter((x) => !l || !inSubtree(x.id, l.id)).map((x) => [x.id, M.locPath(x.id)]), parentId, { blank: "Gốc (tòa nhà)" }), { hint: l ? "Không chọn được chính vị trí này hoặc vị trí con của nó." : "" })}`,
       onSubmit(f, form) {
         const name = (f.name || "").trim();
         if (!name) return M.invalid(form, "name", "Chưa nhập tên vị trí.");
         const p = f.parent || null;
+        if (l && p && inSubtree(p, l.id)) return M.invalid(form, "parent", "Không đặt được vị trí vào chính nó hoặc vị trí con của nó.");
         if (D.locations.some((x) => (x.parent || null) === p && x.name.toLowerCase() === name.toLowerCase() && (!l || x.id !== l.id))) return M.invalid(form, "name", `Đã có vị trí "${name}".`);
         if (l) { Object.assign(l, { name, kind: f.kind, unit: f.unit, parent: p }); return "Đã lưu thay đổi"; }
         const n = Math.max(...D.locations.map((x) => Number(x.id.slice(1)))) + 1;

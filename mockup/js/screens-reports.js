@@ -48,7 +48,7 @@
   /* ===================== Báo cáo dựng sẵn (NV-7.2.1) ===================== */
   const inRange = (dateStr, f) => { const d = iso(dateStr); return d && (!f.from || d >= f.from) && (!f.to || d <= f.to); };
   const assetsIn = (f) => D.assets.filter((a) => (f.unit === "u0" || !f.unit || a.unit === f.unit) && inRange(a.created, f));
-  const rootLoc = (id) => { let l = M.find("locations", id); while (l && l.parent) l = M.find("locations", l.parent); return l; };
+  const rootLoc = (id) => { let l = M.find("locations", id); const seen = new Set(); while (l && l.parent && !seen.has(l.id)) { seen.add(l.id); l = M.find("locations", l.parent); } return l; };
   const DISC_LABEL = { location: ["Sai vị trí", "warn"], holder: ["Sai người giữ", "warn"], unregistered: ["Ngoài sổ", "info"], outofscope: ["Ngoài phạm vi đợt", "info"], missing: ["Thất lạc", "bad"] };
   const RESULT_LABEL = { found: ["Đã thấy", "ok"], pending: ["Chưa quét", "mute"], missing: ["Không thấy", "bad"] };
 
