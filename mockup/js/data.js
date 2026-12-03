@@ -105,6 +105,9 @@
   ];
   M.emp = (id) => M.find("employees", id);
   M.dept = (id) => M.find("departments", id);
+  /* Mức độ lỗ hổng: khóa giữ nguyên theo CVSS (lọc, so sánh), nhãn hiện cho người dùng bằng tiếng Việt */
+  M.SEV_LABEL = { Critical: "Nghiêm trọng", High: "Cao", Medium: "Trung bình", Low: "Thấp" };
+  M.sevLabel = (s) => M.SEV_LABEL[s] || s;
   M.EMP_STATUS = { active: ["Đang làm", "ok"], leaving: ["Sắp nghỉ", "warn"], suspended: ["Đình chỉ", "bad"], left: ["Đã nghỉ", "mute"] };
 
   /* NT-1, NT-2: tài khoản đăng nhập. status: pending | active | disabled */
@@ -252,7 +255,7 @@
 
   /* NT-6: thông báo trong ứng dụng */
   D.notifications = [
-    { id: "n1", at: "27/11/2026 14:12", kind: "bad", title: "Lỗ hổng Critical mới: CVE-2026-21410 (OpenSSH)", body: "Ảnh hưởng 3 máy, gồm SRV-ERP-01.", href: "#/vulns/CVE-2026-21410", read: false, roles: ["admin", "infra", "audit"] },
+    { id: "n1", at: "27/11/2026 14:12", kind: "bad", title: "Lỗ hổng nghiêm trọng mới: CVE-2026-21410 (OpenSSH)", body: "Ảnh hưởng 3 máy, gồm SRV-ERP-01.", href: "#/vulns/CVE-2026-21410", read: false, roles: ["admin", "infra", "audit"] },
     { id: "n2", at: "27/11/2026 10:03", kind: "warn", title: "Ticket T-1045 sắp vi phạm SLA giải quyết", body: "Còn 45 phút. Người xử lý: Nguyễn Đức Anh.", href: "#/tickets/T-1045", read: false, roles: ["admin", "helpdesk"] },
     { id: "n3", at: "27/11/2026 08:30", kind: "warn", title: "Mực in HP 76A dưới ngưỡng tồn", body: "Còn 2 hộp, ngưỡng tối thiểu 5.", href: "#/consumables", read: false, roles: ["admin", "asset"] },
     { id: "n4", at: "26/11/2026 16:40", kind: "info", title: "Nhân viên Lê Văn Tùng sẽ nghỉ việc ngày 05/12/2026", body: "Đã tạo ticket thu hồi T-1047 từ HRM.", href: "#/tickets/T-1047", read: false, roles: ["admin", "asset", "helpdesk"] },

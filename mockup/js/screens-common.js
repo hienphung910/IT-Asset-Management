@@ -207,7 +207,7 @@
         ],
         infra: [
           ["radar", "Máy chờ xác nhận", n(() => D.agents.filter((x) => x.state === "pending").length), "#/agents"],
-          ["shield", "Lỗ hổng Critical chưa xử lý", n(() => D.cves.filter((x) => x.severity === "Critical").length), "#/vulns"],
+          ["shield", "Lỗ hổng nghiêm trọng chưa xử lý", n(() => D.cves.filter((x) => x.severity === "Critical").length), "#/vulns"],
           ["copy", "Cặp nghi trùng", n(() => D.duplicates.filter((x) => x.state === "open").length), "#/discovery/duplicates"],
           ["git", "Thay đổi chờ thực hiện", n(() => D.changes.filter((x) => x.status !== "closed").length), "#/changes"],
         ],
@@ -243,7 +243,7 @@
     vulns: { title: "Lỗ hổng bảo mật theo mức", roles: M.STAFF, link: ["#/vulns", "Xem bảng xếp hạng"], body() {
       const c = list("cves");
       if (!c.length) return M.empty("Chưa đồng bộ dữ liệu lỗ hổng.");
-      return M.bars(["Critical", "High", "Medium", "Low"].map((s) => ({ label: s, value: c.filter((x) => x.severity === s).length, tone: sevTone[s], href: "#/vulns?sev=" + s })));
+      return M.bars(["Critical", "High", "Medium", "Low"].map((s) => ({ label: M.sevLabel(s), value: c.filter((x) => x.severity === s).length, tone: sevTone[s], href: "#/vulns?sev=" + s })));
     } },
     warranty: { title: "Sắp hết bảo hành (≤ 90 ngày)", roles: ["admin", "asset", "helpdesk", "audit"], body() {
       const rows = warrantySoon();
@@ -380,7 +380,7 @@
           groups.push(["Nhân viên", D.employees.filter((e) => has(e.name, e.code, e.email)).map((e) => [`#/employees/${e.id}`, M.esc(e.name), `${e.code} - ${e.email}`])]);
           groups.push(["Ticket", list("tickets").filter((t) => has(t.id, t.title)).map((t) => [`#/tickets/${t.id}`, `<b class="mono">${M.esc(t.id)}</b> ${M.esc(t.title)}`, ""])]);
           groups.push(["Bản quyền", list("licenses").filter((l) => has(l.software, l.id)).map((l) => [`#/licenses/${l.id}`, M.esc(l.software), l.id])]);
-          groups.push(["Lỗ hổng", list("cves").filter((c) => has(c.id, c.product, c.title)).map((c) => [`#/vulns/${c.id}`, `<b class="mono">${M.esc(c.id)}</b> ${M.esc(c.product)}`, c.severity])]);
+          groups.push(["Lỗ hổng", list("cves").filter((c) => has(c.id, c.product, c.title)).map((c) => [`#/vulns/${c.id}`, `<b class="mono">${M.esc(c.id)}</b> ${M.esc(c.product)}`, M.sevLabel(c.severity)])]);
           groups.push(["Nhà cung cấp", D.vendors.filter((v) => has(v.name, v.taxCode)).map((v) => [`#/vendors/${v.id}`, M.esc(v.name), "MST " + v.taxCode])]);
         } else {
           groups.push(["Yêu cầu của tôi", list("tickets").filter((t) => t.requesterId === M.me().employeeId && has(t.id, t.title)).map((t) => ["#/portal/requests", `<b class="mono">${M.esc(t.id)}</b> ${M.esc(t.title)}`, ""])]);

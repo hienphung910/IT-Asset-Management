@@ -74,7 +74,7 @@
     { id: "ev2", name: "Vật tư dưới ngưỡng tồn", code: "NV-2.1.5", to: ["Quản lý tài sản"], ch: ["email", "teams"], remind: "Khi chạm ngưỡng; nhắc lại sau 7 ngày", on: true },
     { id: "ev3", name: "Phần cứng bị thay đổi", code: "NV-1.3.3", to: ["Quản trị hạ tầng"], ch: ["teams"], remind: "Một lần cho mỗi thay đổi", on: true },
     { id: "ev4", name: "Bản quyền sắp hết hạn hoặc thiếu ghế", code: "NV-3.1.4", to: ["Quản lý tài sản"], ch: ["email"], remind: "Còn 60, 30, 7 ngày; thiếu ghế: một lần khi chuyển sang thiếu", on: true },
-    { id: "ev5", name: "Lỗ hổng mức Critical mới", code: "NV-3.2.2", to: ["Quản trị hạ tầng", "Kiểm toán"], ch: ["email", "teams", "telegram"], remind: "Một lần", on: true },
+    { id: "ev5", name: "Lỗ hổng mức Nghiêm trọng mới", code: "NV-3.2.2", to: ["Quản trị hạ tầng", "Kiểm toán"], ch: ["email", "teams", "telegram"], remind: "Một lần", on: true },
     { id: "ev6", name: "Thiết bị sắp hết hỗ trợ (EOL)", code: "NV-3.3.1", to: ["Quản trị hạ tầng"], ch: ["email"], remind: "Còn 180, 90, 30 ngày", on: true },
     { id: "ev7", name: "Ticket được giao", code: "NV-4.1.2", to: ["Người được giao"], ch: ["email", "teams"], remind: "Một lần", on: true },
     { id: "ev8", name: "Ticket sắp vi phạm SLA", code: "NV-4.2.3", to: ["Người đang xử lý", "Trưởng nhóm khi đã vi phạm"], ch: ["teams"], remind: "Mỗi mức leo thang một lần", on: true },
@@ -83,9 +83,9 @@
     { id: "ev11", name: "Chứng chỉ SSL sắp hết hạn", code: "NV-3.3.3", to: ["Quản trị hạ tầng"], ch: ["email", "telegram"], remind: "Còn 30, 14, 7 ngày", on: true },
   ];
   D.notifyLog = [
-    ["27/11/2026 14:12", "Lỗ hổng mức Critical mới", "nam.lh, huong.vt", "telegram", "bad", "401 Unauthorized: bot token không hợp lệ"],
-    ["27/11/2026 14:12", "Lỗ hổng mức Critical mới", "nam.lh, huong.vt", "email", "ok", ""],
-    ["27/11/2026 14:12", "Lỗ hổng mức Critical mới", "#it-canh-bao", "teams", "ok", ""],
+    ["27/11/2026 14:12", "Lỗ hổng mức Nghiêm trọng mới", "nam.lh, huong.vt", "telegram", "bad", "401 Unauthorized: bot token không hợp lệ"],
+    ["27/11/2026 14:12", "Lỗ hổng mức Nghiêm trọng mới", "nam.lh, huong.vt", "email", "ok", ""],
+    ["27/11/2026 14:12", "Lỗ hổng mức Nghiêm trọng mới", "#it-canh-bao", "teams", "ok", ""],
     ["27/11/2026 10:03", "Ticket sắp vi phạm SLA", "anh.nd", "teams", "ok", ""],
     ["27/11/2026 09:06", "Yêu cầu ký biên bản bàn giao", "linh.dm@onenet.vn", "email", "ok", ""],
     ["27/11/2026 08:30", "Vật tư dưới ngưỡng tồn", "ha.pt@onenet.vn", "email", "ok", ""],
@@ -121,15 +121,15 @@
     ["27/11/2026 11:40:51", "Đồng bộ ERP", "PUT /api/assets/12", 403, "10.10.0.60", "5 ms", "Vai trò Kiểm toán của khóa không có quyền sửa tài sản"],
     ["26/11/2026 08:12:00", "Script kiểm kê cũ", "GET /api/assets", 401, "10.10.2.77", "2 ms", "Khóa đã bị thu hồi"],
   ];
-  const WEBHOOK_EVENTS = ["Tài sản được cấp phát", "Tài sản được thu hồi", "Tài sản đổi trạng thái", "Ticket mới", "Ticket vi phạm SLA", "Lỗ hổng Critical mới", "Agent mới chờ xác nhận"];
+  const WEBHOOK_EVENTS = ["Tài sản được cấp phát", "Tài sản được thu hồi", "Tài sản đổi trạng thái", "Ticket mới", "Ticket vi phạm SLA", "Lỗ hổng nghiêm trọng mới", "Agent mới chờ xác nhận"];
   D.webhooks = [
     { id: "w1", url: "https://hooks.onenet-erp.vn/itam/events", events: ["Tài sản được cấp phát", "Tài sản được thu hồi", "Tài sản đổi trạng thái"], secret: "whsec_••••••••3f9a", state: "ok", last: "27/11/2026 09:05 - 200 OK" },
-    { id: "w2", url: "https://soc.onenet.vn/ingest/itam", events: ["Lỗ hổng Critical mới"], secret: "whsec_••••••••a1c0", state: "fail", last: "27/11/2026 14:12 - thất bại sau 3 lần thử" },
+    { id: "w2", url: "https://soc.onenet.vn/ingest/itam", events: ["Lỗ hổng nghiêm trọng mới"], secret: "whsec_••••••••a1c0", state: "fail", last: "27/11/2026 14:12 - thất bại sau 3 lần thử" },
   ];
   D.webhookLog = [
-    ["27/11/2026 14:12:40", "Lỗ hổng Critical mới", "https://soc.onenet.vn/ingest/itam", "3/3", "Hết thời gian chờ 10 giây", "bad"],
-    ["27/11/2026 14:12:20", "Lỗ hổng Critical mới", "https://soc.onenet.vn/ingest/itam", "2/3", "502 Bad Gateway", "warn"],
-    ["27/11/2026 14:12:10", "Lỗ hổng Critical mới", "https://soc.onenet.vn/ingest/itam", "1/3", "502 Bad Gateway", "warn"],
+    ["27/11/2026 14:12:40", "Lỗ hổng nghiêm trọng mới", "https://soc.onenet.vn/ingest/itam", "3/3", "Hết thời gian chờ 10 giây", "bad"],
+    ["27/11/2026 14:12:20", "Lỗ hổng nghiêm trọng mới", "https://soc.onenet.vn/ingest/itam", "2/3", "502 Bad Gateway", "warn"],
+    ["27/11/2026 14:12:10", "Lỗ hổng nghiêm trọng mới", "https://soc.onenet.vn/ingest/itam", "1/3", "502 Bad Gateway", "warn"],
     ["27/11/2026 09:05:02", "Tài sản được cấp phát", "https://hooks.onenet-erp.vn/itam/events", "1/3", "200 OK", "ok"],
     ["26/11/2026 15:30:44", "Tài sản đổi trạng thái", "https://hooks.onenet-erp.vn/itam/events", "1/3", "200 OK", "ok"],
   ];

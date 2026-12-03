@@ -138,7 +138,7 @@
   const SEV = { Critical: ["bad", true], High: ["bad", false], Medium: ["warn", false], Low: ["mute", false] };
   const SEV_ORDER = ["Critical", "High", "Medium", "Low"];
   const VST = { new: ["Mới", "info"], working: ["Đang xử lý", "warn"], patched: ["Đã vá", "ok"], accepted: ["Chấp nhận rủi ro", "mute"], false_positive: ["Báo nhầm", "mute"] };
-  const sevPill = (s) => M.pill(s, SEV[s][0], SEV[s][1]);
+  const sevPill = (s) => M.pill(M.sevLabel(s), SEV[s][0], SEV[s][1]);
   const vst = (k) => M.pill(VST[k][0], VST[k][1]);
 
   /* NV-3.3.1: ngày hết hỗ trợ */
@@ -550,20 +550,19 @@
         title: "Lỗ hổng bảo mật",
         codes: ["NV-3.2.1", "NV-3.2.2"],
         actions: M.btn("Đồng bộ NVD ngay", { icon: "refresh", perm: "vuln.handle", msg: "Đang đồng bộ dữ liệu NVD… Kết quả đối chiếu tự tính lại khi xong." }) + M.btn("Nạp từ tệp", { icon: "upload", modal: "nvd-import", perm: "vuln.handle" }),
-        body: `${M.stats(SEV_ORDER.map((s) => ({ label: s, value: D.cves.filter((c) => c.severity === s && !["patched", "false_positive"].includes(c.status)).length, tone: SEV[s][0], href: "#/vulns?sev=" + s })))}
+        body: `${M.stats(SEV_ORDER.map((s) => ({ label: M.sevLabel(s), value: D.cves.filter((c) => c.severity === s && !["patched", "false_positive"].includes(c.status)).length, tone: SEV[s][0], href: "#/vulns?sev=" + s })))}
         <div class="row between">
           <div class="row"><span class="small muted">Đồng bộ NVD gần nhất:</span> <b class="mono">${e(D.nvdSync.last)}</b> ${lastOk[1] === "ok" ? M.pill("Thành công", "ok") : M.pill("Lỗi", "bad")}</div>
-          ${M.seg("sev", [["all", "Tất cả"], ["Critical", "Critical"], ["High", "High"], ["Medium", "Medium"], ["Low", "Low"]], sev)}
+          ${M.seg("sev", [["all", "Tất cả"]].concat(SEV_ORDER.map((s) => [s, M.sevLabel(s)])), sev)}
         </div>
         ${M.note("Đối chiếu theo số phiên bản nên có thể báo nhầm khi máy đã vá mà số phiên bản không đổi.", "warn")}
         <div class="side-layout">
           ${M.panel({ title: "Bảng xếp hạng rủi ro", flush: true, body: M.table({
             id: "cves", href: (c) => "#/vulns/" + c.id,
             cols: [
-              { h: "CVE", r: (c) => `<span class="mono strong">${e(c.id)}</span>` },
-              { h: "Mức", r: (c) => sevPill(c.severity) },
-              { h: "CVSS", r: (c) => `<span class="mono">${e(c.cvss.toFixed(1))}</span>`, cls: "right" },
-              { h: "Sản phẩm", r: (c) => `<div class="cell-name">${e(c.product)}</div><div class="cell-sub">${e(c.title)}</div>` },
+              /* CVE gộp với sản phẩm, CVSS nằm dưới mức độ: bảng nằm trong cột hẹp của side-layout nên bớt cột để chữ không bị cắt */
+              { h: "Lỗ hổng", r: (c) => `<div class="mono strong">${e(c.id)}</div><div class="cell-sub"><b>${e(c.product)}</b> - ${e(c.title)}</div>`, cls: "wrap" },
+              { h: "Mức", r: (c) => `${sevPill(c.severity)}<div class="cell-sub mono">CVSS ${e(c.cvss.toFixed(1))}</div>` },
               { h: "Số máy", r: (c) => `<span class="mono">${e(c.assetIds.length)}</span>`, cls: "right" },
               { h: "Xử lý", r: (c) => vst(c.status) },
             ],
@@ -574,8 +573,8 @@
               id: "urgent",
               cols: [
                 { h: "Máy", r: ([id]) => assetCell(id) },
-                { h: "Critical", r: ([, s]) => s.c ? M.pill(String(s.c), "bad", true) : '<span class="muted">0</span>', cls: "right" },
-                { h: "High", r: ([, s]) => s.h ? M.pill(String(s.h), "bad") : '<span class="muted">0</span>', cls: "right" },
+                { h: "Nghiêm trọng", r: ([, s]) => s.c ? M.pill(String(s.c), "bad", true) : '<span class="muted">0</span>', cls: "right" },
+                { h: "Cao", r: ([, s]) => s.h ? M.pill(String(s.h), "bad") : '<span class="muted">0</span>', cls: "right" },
               ],
               rows: urgent,
             }) })}
@@ -643,7 +642,7 @@
             ${isMain ? M.panel({ title: "Diễn biến", body: `<ul class="log">${[
               ["25/11/2026", "NVD công bố CVE-2026-21410"],
               ["27/11/2026 06:00", "Đồng bộ NVD, đối chiếu thấy 3 máy bị ảnh hưởng"],
-              ["27/11/2026 06:01", "Cảnh báo Critical gửi Quản trị hạ tầng, hiện trên dashboard"],
+              ["27/11/2026 06:01", "Cảnh báo mức Nghiêm trọng gửi Quản trị hạ tầng, hiện trên dashboard"],
               ["27/11/2026 09:30", "Lê Hoàng Nam lập yêu cầu thay đổi CHG-031 kèm phân tích tác động"],
               ["28/11/2026 22:00", "Đợt triển khai bản vá DP-007 (đã lên lịch)"],
             ].map(([t, s]) => `<li><time>${e(t)}</time><div class="log-title" style="font-weight:500">${e(s)}</div></li>`).join("")}</ul>` }) : ""}

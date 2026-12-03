@@ -349,7 +349,7 @@
     list("licenses").forEach((l) => (l.assignments || []).forEach((s) => { if (s.assetId === a.id) seats.push({ l, s }); }));
     const sev = { Critical: "bad", High: "warn", Medium: "info", Low: "mute" };
     return `${M.codeChips(["NV-3.2.2", "NV-3.1.3"])}
-      ${M.panel({ title: `Lỗ hổng ảnh hưởng (${cves.length})`, flush: true, body: M.table({ cols: [{ h: "CVE", r: (c) => `<a class="mono" href="#/vulns/${M.esc(c.id)}">${M.esc(c.id)}</a>` }, { h: "Mức", r: (c) => M.pill(c.severity, sev[c.severity], c.severity === "Critical") }, { h: "CVSS", r: (c) => `<span class="mono">${M.esc(c.cvss)}</span>` }, { h: "Sản phẩm", cls: "wrap", r: (c) => M.esc(c.product) }], rows: cves, empty: "Không có lỗ hổng đã biết theo phiên bản phần mềm hiện tại." }) })}
+      ${M.panel({ title: `Lỗ hổng ảnh hưởng (${cves.length})`, flush: true, body: M.table({ cols: [{ h: "CVE", r: (c) => `<a class="mono" href="#/vulns/${M.esc(c.id)}">${M.esc(c.id)}</a>` }, { h: "Mức", r: (c) => M.pill(M.sevLabel(c.severity), sev[c.severity], c.severity === "Critical") }, { h: "CVSS", r: (c) => `<span class="mono">${M.esc(c.cvss)}</span>` }, { h: "Sản phẩm", cls: "wrap", r: (c) => M.esc(c.product) }], rows: cves, empty: "Không có lỗ hổng đã biết theo phiên bản phần mềm hiện tại." }) })}
       ${M.panel({ title: `Ghế bản quyền gán cho máy này (${seats.length})`, flush: true, body: M.table({ cols: [{ h: "Phần mềm", r: (x) => `<a href="#/licenses/${M.esc(x.l.id)}">${M.esc(x.l.software)}</a>` }, { h: "Gán lúc", r: (x) => M.esc(x.s.at || "") }], rows: seats, empty: "Chưa gán ghế bản quyền nào cho máy này." }) })}`;
   };
 

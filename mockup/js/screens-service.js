@@ -155,7 +155,7 @@
   /* NV-4.1.6: yêu cầu thay đổi */
   D.changes = [
     { id: "CHG-031", title: "Vá OpenSSH trên máy chủ Linux theo CVE-2026-21410", status: "pending", risk: "Trung bình", requesterId: "e16", approverId: "e15", created: "27/11/2026 14:30", window: "28/11/2026 22:00 - 23:30", assets: ["a5", "a24"],
-      reason: "CVE-2026-21410 mức Critical (CVSS 9.8) ảnh hưởng gói openssh-server trên các máy Ubuntu, cho phép thực thi mã từ xa trước khi xác thực.",
+      reason: "CVE-2026-21410 mức Nghiêm trọng (CVSS 9.8) ảnh hưởng gói openssh-server trên các máy Ubuntu, cho phép thực thi mã từ xa trước khi xác thực.",
       plan: ["Gửi thông báo bảo trì tới người dùng ERP lúc 17:00 ngày 28/11.", "Chụp snapshot ổ đĩa SRV-ERP-01.", "Triển khai bản vá openssh-server qua đợt DP-007, chạy thử trên IT-HUY-LT trước.", "Kiểm tra đăng nhập SSH và dịch vụ ERP, theo dõi 30 phút."],
       rollback: "Gỡ bản vá, cài lại openssh-server 1:8.9p1-3ubuntu0.10 từ kho nội bộ; nếu ERP lỗi thì khôi phục snapshot.", deployment: "DP-007", cve: "CVE-2026-21410", impactAttached: true, impactFocus: "a5", incidentsAfter: [] },
     { id: "CHG-032", title: "Dời lịch sao lưu cấu hình Wi-Fi controller sang 23:00", status: "draft", risk: "Thấp", requesterId: "e16", approverId: "e15", created: "26/11/2026 10:15", window: "", assets: [],
