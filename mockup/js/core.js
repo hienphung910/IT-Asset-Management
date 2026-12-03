@@ -645,7 +645,7 @@
           <button type="button" class="icon-btn menu-btn" data-toggle-nav aria-label="Mở menu">${M.icon("menu")}</button>
           <form class="global-search" data-form="global-search" role="search">${M.icon("search")}<input type="search" name="q" placeholder="Tìm serial, IP, nhân viên, mã ticket…" aria-label="Tìm kiếm toàn hệ thống"><kbd>/</kbd></form>
           <span class="spacer"></span>
-          ${M.role === "employee" ? "" : `<select class="unit" data-unit aria-label="Đơn vị đang xem" title="NT-3: chỉ thấy dữ liệu của đơn vị được gán">${M.map((M.data.orgUnits || []).filter((u) => u.level < 2), (u) => `<option ${u.id === "u0" ? "selected" : ""}>${"  ".repeat(u.level)}${M.esc(u.name)}</option>`)}</select>`}
+          ${M.role === "employee" ? "" : `<select class="unit" data-unit aria-label="Đơn vị đang xem" title="Chỉ thấy dữ liệu của đơn vị được gán">${M.map((M.data.orgUnits || []).filter((u) => u.level < 2), (u) => `<option ${u.id === "u0" ? "selected" : ""}>${"  ".repeat(u.level)}${M.esc(u.name)}</option>`)}</select>`}
           <button type="button" class="icon-btn" data-theme-cycle title="Giao diện: ${theme === "dark" ? "Tối" : theme === "light" ? "Sáng" : "Theo hệ thống"}" aria-label="Đổi giao diện sáng tối">${M.icon(theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor")}</button>
           ${notifPop}
           ${userPop}

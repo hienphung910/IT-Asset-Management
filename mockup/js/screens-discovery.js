@@ -159,7 +159,7 @@
   /* NV-1.3.3: lịch sử thay đổi phần cứng (tách khỏi chuỗi lưu ký) */
   D.hwChanges = [
     { id: "hc1", assetId: "a4", at: "24/11/2026 15:20", field: "RAM", from: "16 GB", to: "8 GB", reason: null, alerted: true },
-    { id: "hc2", assetId: "a24", at: "20/11/2026 10:02", field: "RAM", from: "16 GB", to: "32 GB", reason: "Lắp linh kiện RAM 16 GB DDR5 qua hệ thống (NV-2.1.4)", alerted: false },
+    { id: "hc2", assetId: "a24", at: "20/11/2026 10:02", field: "RAM", from: "16 GB", to: "32 GB", reason: "Lắp linh kiện RAM 16 GB DDR5 qua hệ thống", alerted: false },
     { id: "hc3", assetId: "a1", at: "18/11/2026 08:44", field: "Địa chỉ IP", from: "10.10.3.17", to: "10.10.3.21", reason: null, alerted: false },
     { id: "hc4", assetId: "a20", at: "15/11/2026 09:12", field: "Card mạng", from: "1 card (Intel Wi-Fi 6E AX211)", to: "2 card (thêm Realtek USB GbE 00:E0:4C:68:12:01)", reason: null, alerted: true },
     { id: "hc5", assetId: "a1", at: "02/11/2026 08:30", field: "Ổ cứng", from: "Samsung PM9A1 - 256 GB - SSD", to: "Samsung PM9B1 - 512 GB - SSD", reason: "Ticket T-1031: nâng cấp ổ cứng", alerted: false },

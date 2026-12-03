@@ -90,11 +90,11 @@
   };
 
   D.scripts = [
-    { id: "S-04", name: "Gỡ phần mềm bị cấm: uTorrent", purpose: "Gỡ uTorrent khỏi máy Windows bị phát hiện vi phạm danh sách phần mềm bị cấm (NV-3.1.5).", lang: "PowerShell", os: "Windows", version: 2, timeout: 300, needsApproval: false, updatedBy: "Lê Hoàng Nam", updatedAt: "27/11/2026 09:40",
+    { id: "S-04", name: "Gỡ phần mềm bị cấm: uTorrent", purpose: "Gỡ uTorrent khỏi máy Windows bị phát hiện vi phạm danh sách phần mềm bị cấm.", lang: "PowerShell", os: "Windows", version: 2, timeout: 300, needsApproval: false, updatedBy: "Lê Hoàng Nam", updatedAt: "27/11/2026 09:40",
       history: [[2, "27/11/2026 09:40", "Lê Hoàng Nam", "Dừng tiến trình uTorrent trước khi gỡ"], [1, "20/11/2026 15:10", "Lê Hoàng Nam", "Bản đầu"]],
       versions: {
         1: '# Gỡ uTorrent khỏi máy (phần mềm bị cấm)\n$paths = @("$env:APPDATA\\uTorrent\\uTorrent.exe", "${env:ProgramFiles(x86)}\\uTorrent\\uTorrent.exe")\nforeach ($p in $paths) {\n  if (Test-Path $p) {\n    Start-Process -FilePath $p -ArgumentList "/UNINSTALL /S" -Wait\n    Write-Output "Đã gỡ: $p"\n  }\n}\nexit 0',
-        2: '# Gỡ uTorrent khỏi máy (phần mềm bị cấm theo danh sách NV-3.1.5)\n$ErrorActionPreference = "Stop"\n$proc = Get-Process -Name "uTorrent" -ErrorAction SilentlyContinue\nif ($proc) {\n  Stop-Process -Name "uTorrent" -Force\n  Write-Output "Đã dừng tiến trình uTorrent"\n}\n$paths = @("$env:APPDATA\\uTorrent\\uTorrent.exe", "${env:ProgramFiles(x86)}\\uTorrent\\uTorrent.exe")\n$found = $false\nforeach ($p in $paths) {\n  if (Test-Path $p) {\n    Start-Process -FilePath $p -ArgumentList "/UNINSTALL /S" -Wait\n    $found = $true\n    Write-Output "Đã gỡ: $p"\n  }\n}\nif (-not $found) { Write-Output "Không tìm thấy uTorrent trên máy" }\nexit 0',
+        2: '# Gỡ uTorrent khỏi máy (nằm trong danh sách phần mềm bị cấm)\n$ErrorActionPreference = "Stop"\n$proc = Get-Process -Name "uTorrent" -ErrorAction SilentlyContinue\nif ($proc) {\n  Stop-Process -Name "uTorrent" -Force\n  Write-Output "Đã dừng tiến trình uTorrent"\n}\n$paths = @("$env:APPDATA\\uTorrent\\uTorrent.exe", "${env:ProgramFiles(x86)}\\uTorrent\\uTorrent.exe")\n$found = $false\nforeach ($p in $paths) {\n  if (Test-Path $p) {\n    Start-Process -FilePath $p -ArgumentList "/UNINSTALL /S" -Wait\n    $found = $true\n    Write-Output "Đã gỡ: $p"\n  }\n}\nif (-not $found) { Write-Output "Không tìm thấy uTorrent trên máy" }\nexit 0',
       } },
     { id: "S-01", name: "Xóa bộ nhớ đệm Windows Update", purpose: "Sửa lỗi Windows Update kẹt ở 0%.", lang: "PowerShell", os: "Windows", version: 2, timeout: 600, needsApproval: false, updatedBy: "Lê Hoàng Nam", updatedAt: "02/10/2026 11:00",
       history: [[2, "02/10/2026 11:00", "Lê Hoàng Nam", "Thêm bước khởi động lại dịch vụ BITS"], [1, "15/09/2026 09:20", "Lê Hoàng Nam", "Bản đầu"]],
@@ -108,7 +108,7 @@
     { id: "S-05", name: "Kiểm tra dung lượng ổ đĩa", purpose: "Báo các phân vùng dùng quá 80%.", lang: "Bash", os: "Linux, macOS", version: 1, timeout: 60, needsApproval: false, updatedBy: "Lê Hoàng Nam", updatedAt: "10/10/2026 09:00",
       history: [[1, "10/10/2026 09:00", "Lê Hoàng Nam", "Bản đầu"]],
       versions: { 1: '#!/usr/bin/env bash\ndf -h --output=source,size,used,avail,pcent,target -x tmpfs -x devtmpfs\ndf --output=pcent,target -x tmpfs -x devtmpfs | awk \'NR>1 && $1+0 > 80 {print "CẢNH BÁO: " $2 " đã dùng " $1}\'' } },
-    { id: "S-06", name: "Bật BitLocker cho ổ hệ thống", purpose: "Đưa máy về trạng thái tuân thủ mã hóa ổ đĩa (NV-3.3.2).", lang: "PowerShell", os: "Windows", version: 1, timeout: 900, needsApproval: true, updatedBy: "Lê Hoàng Nam", updatedAt: "24/11/2026 16:20",
+    { id: "S-06", name: "Bật BitLocker cho ổ hệ thống", purpose: "Đưa máy về trạng thái tuân thủ mã hóa ổ đĩa.", lang: "PowerShell", os: "Windows", version: 1, timeout: 900, needsApproval: true, updatedBy: "Lê Hoàng Nam", updatedAt: "24/11/2026 16:20",
       history: [[1, "24/11/2026 16:20", "Lê Hoàng Nam", "Bản đầu"]],
       versions: { 1: '$vol = Get-BitLockerVolume -MountPoint "C:"\nif ($vol.ProtectionStatus -eq "On") { Write-Output "BitLocker đã bật"; exit 0 }\nEnable-BitLocker -MountPoint "C:" -EncryptionMethod XtsAes256 -UsedSpaceOnly -TpmProtector\nBackup-BitLockerKeyProtector -MountPoint "C:" -KeyProtectorId $vol.KeyProtector[0].KeyProtectorId\nWrite-Output "Đã bật BitLocker, khóa khôi phục lưu lên AD"' } },
   ];
@@ -591,7 +591,7 @@
             ["Mục đích", M.esc(s.purpose)],
             ["Phiên bản hiện hành", `<span class="mono">v${s.version}</span>`],
             ["Giới hạn thời gian", `${s.timeout} giây`],
-            ["Phê duyệt", s.needsApproval ? M.pill("Luôn bắt buộc duyệt", "warn") : "Theo quy tắc chung (CC-18)"],
+            ["Phê duyệt", s.needsApproval ? M.pill("Luôn bắt buộc duyệt", "warn") : "Theo quy tắc chung"],
             ["Sửa lần cuối", `${M.esc(s.updatedBy)} - ${M.esc(s.updatedAt)}`],
           ]) })}
           ${M.panel({ title: "Lịch sử phiên bản", flush: true, body: M.table({

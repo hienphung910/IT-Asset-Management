@@ -64,10 +64,10 @@
     { id: "KK-2026-05", name: "Kiểm kê laptop toàn công ty", scope: "Danh mục: Laptop", state: "draft", opened: null, due: "15/12/2026", owner: "Phạm Thu Hà", counters: [], items: [], discrepancies: [] },
   ];
   const DISC = {
-    missing: ["Thất lạc", "bad", "Xác minh với người giữ; không tìm được thì lập biên bản mất", ["Đã tìm thấy, cập nhật kết quả quét", "Lập biên bản mất (chờ CC-12)"]],
+    missing: ["Thất lạc", "bad", "Xác minh với người giữ; không tìm được thì lập biên bản mất", ["Đã tìm thấy, cập nhật kết quả quét", "Lập biên bản mất"]],
     location: ["Sai vị trí", "warn", "Cập nhật vị trí hoặc đưa về chỗ cũ", ["Cập nhật vị trí theo thực tế", "Đưa thiết bị về vị trí cũ"]],
-    holder: ["Sai người giữ", "warn", "Điều chuyển cho đúng (NV-2.2.6)", ["Điều chuyển cho người đang dùng", "Thu hồi về người được cấp"]],
-    unregistered: ["Ngoài sổ", "info", "Thêm mới (NV-2.1.1)", ["Thêm thành tài sản mới", "Không phải tài sản công ty"]],
+    holder: ["Sai người giữ", "warn", "Điều chuyển cho đúng", ["Điều chuyển cho người đang dùng", "Thu hồi về người được cấp"]],
+    unregistered: ["Ngoài sổ", "info", "Thêm mới", ["Thêm thành tài sản mới", "Không phải tài sản công ty"]],
     outofscope: ["Ngoài phạm vi đợt", "info", "Ghi nhận thấy ở nơi không ngờ tới", ["Cập nhật vị trí theo thực tế", "Đưa về đơn vị quản lý"]],
   };
 

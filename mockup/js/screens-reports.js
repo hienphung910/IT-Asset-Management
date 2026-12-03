@@ -515,7 +515,7 @@
       ${M.field("Ngày gửi", M.select("day", ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Ngày 1 hàng tháng"], "Thứ Hai"))}
       ${M.field("Giờ gửi", M.input("time", { type: "time", value: "08:00" }))}
       ${M.field("Định dạng", M.select("format", ["PDF", "Excel", "CSV"], "PDF"))}
-      ${M.field("Người nhận", M.input("to", { value: (D.employees.find((e) => e.name === M.me().user) || {}).email || "", ph: "ha.pt@onenet.vn, minh.dq@onenet.vn" }), { req: true, full: true, hint: "Chỉ địa chỉ @onenet.vn (đề xuất), cách nhau bởi dấu phẩy." })}
+      ${M.field("Người nhận", M.input("to", { value: (D.employees.find((e) => e.name === M.me().user) || {}).email || "", ph: "ha.pt@onenet.vn, minh.dq@onenet.vn" }), { req: true, full: true, hint: "Chỉ địa chỉ @onenet.vn, cách nhau bởi dấu phẩy." })}
     </div>`,
     submit: "Đặt lịch",
     onSubmit(data, form) {

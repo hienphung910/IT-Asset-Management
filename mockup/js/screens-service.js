@@ -428,7 +428,7 @@
         back: ["#/tickets", "Ticket"], codes: this.codes,
         body: `<div class="side-layout"><div class="panel"><div class="panel-body">${form}</div></div><div class="stack">
           ${M.panel({ title: "Định tuyến dự kiến", actions: M.can("sla.config") ? '<a class="small" href="#/sla">Sửa quy tắc</a>' : "", body: `<p id="tk-route">${esc(route({ category: "Phần cứng máy tính", requesterId: req, assetIds: [] }).text)}</p>` })}
-          ${M.panel({ title: "Ma trận ưu tiên (đề xuất)", flush: true, body: prioMatrix() })}
+          ${M.panel({ title: "Ma trận ưu tiên", flush: true, body: prioMatrix() })}
         </div></div>`,
       });
     },

@@ -785,7 +785,7 @@
     if (!a.serial || !API_MAKERS.test(maker)) {
       return {
         title: "Tra bảo hành theo serial",
-        body: head + M.note(`Không tra được: ${a.serial ? `hãng ${M.esc(maker)} chưa có tích hợp API bảo hành (xem CC-16)` : "tài sản chưa có serial"}. Thông tin bảo hành hiện tại giữ nguyên; nhập tay nếu cần.`, "bad"),
+        body: head + M.note(`Không tra được: ${a.serial ? `hãng ${M.esc(maker)} chưa có tích hợp API bảo hành` : "tài sản chưa có serial"}. Thông tin bảo hành hiện tại giữ nguyên; nhập tay nếu cần.`, "bad"),
         submit: false, cancelLabel: "Đóng",
       };
     }
@@ -864,12 +864,11 @@
     return {
       title: `Quy tắc khấu hao: ${c.name}`,
       body: `${M.field("Số tháng khấu hao", M.input("months", { type: "number", value: c.depMonths, attrs: 'min="1" step="1"' }), { req: true })}
-        ${M.field("Phương pháp", M.select("method", [["line", "Đường thẳng"], ["other", "Phương pháp khác (chờ CC-17)"]], "line"))}`,
+        ${M.field("Phương pháp", M.select("method", [["line", "Đường thẳng"]], "line"))}`,
       submit: "Lưu quy tắc",
       onSubmit(data, form) {
         const n = Number(data.months);
         if (!Number.isInteger(n) || n <= 0) return M.invalid(form, "months", "Số tháng khấu hao phải là số nguyên dương.");
-        if (data.method !== "line") return M.invalid(form, "method", "Chưa chốt phương pháp khác đường thẳng (CC-17).");
         c.depMonths = n;
         return `Đã đổi quy tắc ${c.name} sang ${n} tháng; giá trị còn lại đã được tính lại.`;
       },

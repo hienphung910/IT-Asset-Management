@@ -436,7 +436,7 @@
     },
   });
   M.action("seg:theme", (v) => M.setTheme(v));
-  M.action("seg:lang", (v) => { if (v === "en") M.toast("Giao diện tiếng Anh chưa có (NT-7, phần chưa làm)."); });
+  M.action("seg:lang", (v) => { if (v === "en") M.toast("Hiện chỉ có giao diện tiếng Việt."); });
   M.action("profile", (form, d) => {
     if (!d.name.trim()) return M.invalid(form, "name", "Nhập họ tên.");
     if (/[^\p{L}\s'.-]/u.test(d.name)) return M.invalid(form, "name", "Họ tên không được chứa số hoặc ký tự đặc biệt.");

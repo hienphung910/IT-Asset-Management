@@ -861,9 +861,9 @@
     ["Duyệt, khóa, đổi vai trò, nối tài khoản với nhân viên", "Y - - - - -"],
     ["Cấp và thu hồi mã kết nạp, thu hồi agent", "Y Y - - - -"],
     ["Gắn máy do agent báo cáo vào tài sản có sẵn, bỏ gắn", "Y Y Y - - -"],
-    ["Xem thông tin xác thực dùng để quét (Module 1)", "Y Y - - - -"],
-    ["Chạy script từ xa (Module 6)", "Y Y - - - -"],
-    ["Viết truy vấn SQL trực tiếp (Module 7)", "Y Y - - - -"],
+    ["Xem thông tin xác thực dùng để quét", "Y Y - - - -"],
+    ["Chạy script từ xa", "Y Y - - - -"],
+    ["Viết truy vấn SQL trực tiếp", "Y Y - - - -"],
   ];
   /* Đề xuất cho phần chưa làm (mục 13). R = chỉ xem, m = chỉ dữ liệu của mình. */
   const PERM_PLAN = [
@@ -871,12 +871,12 @@
     ["Khai báo đơn vị, gán tài khoản vào đơn vị", "NT-3", "Y - - - R -"],
     ["Xem và xuất nhật ký kiểm toán", "NT-5", "R - - - R -"],
     ["Cấu hình thông báo, kênh gửi, SSO, khóa API, webhook", "NT-6, NV-7.3.1 → 7.3.5", "Y - - - R -"],
-    ["Module 1"],
+    ["Phát hiện & kiểm kê sâu"],
     ["Thông tin xác thực dùng để quét", "NV-1.1.1", "Y Y - - - -"],
     ["Mục tiêu quét, lịch quét, trạm vệ tinh", "NV-1.1.2 → 1.1.5, NV-1.2.3", "Y Y - - R -"],
     ["Xử lý nghi trùng, gộp tài sản", "NV-1.3.2", "Y Y Y - R -"],
     ["Xem lịch sử thay đổi phần cứng", "NV-1.3.3", "R R R R R -"],
-    ["Module 2"],
+    ["Tài sản"],
     ["Phụ kiện và vật tư: khai báo, cấp, thu, nhập", "NV-2.1.3, NV-2.1.5", "Y R Y R R Rm"],
     ["Linh kiện: khai báo, lắp, tháo", "NV-2.1.4", "Y Y Y R R -"],
     ["Nhập tài sản từ tệp, điều chuyển", "NV-2.1.6, NV-2.2.6", "Y - Y - - -"],
@@ -884,13 +884,13 @@
     ["Ký biên bản bàn giao", "NV-2.3.2", "- - - - - Ym"],
     ["Xem biên bản và trạng thái ký", "NV-2.3.1", "R - R R R Rm"],
     ["Mở đợt kiểm kê, xử lý chênh lệch", "NV-2.4.3, NV-2.4.4", "Y - Y - R -"],
-    ["Module 3"],
+    ["Phần mềm & rủi ro"],
     ["Chuẩn hóa tên phần mềm, danh sách cho phép và cấm", "NV-3.1.1, NV-3.1.5", "Y Y - - R -"],
     ["Kho bản quyền, gán ghế, gia hạn", "NV-3.1.2, 3.1.3, 3.1.6", "Y R Y R R -"],
     ["Xem đầy đủ khóa bản quyền", "NV-3.1.2", "Y - Y - - -"],
     ["Lỗ hổng, hết hạn hỗ trợ, tuân thủ: xem", "NV-3.1.4, 3.2.2, 3.3.1 → 3.3.3", "R R R R R -"],
     ["Lỗ hổng: ghi nhận xử lý, chấp nhận rủi ro", "NV-3.2.3", "Y Y - - R -"],
-    ["Module 4"],
+    ["Dịch vụ CNTT"],
     ["Tạo và theo dõi yêu cầu của mình", "NV-4.1.1", "Y Y Y Y Y Y"],
     ["Xử lý ticket, vấn đề gốc", "NV-4.1.2, 4.1.3, 4.1.5", "Y Y Y Y R -"],
     ["Lập và thực hiện yêu cầu thay đổi", "NV-4.1.6", "Y Y - R R -"],
@@ -899,15 +899,15 @@
     ["Xem sơ đồ quan hệ, phân tích tác động", "NV-4.4.2, 4.4.3", "R R R R R -"],
     ["Viết bài tri thức", "NV-4.5.1", "Y Y - Y R -"],
     ["Đọc hỏi đáp công khai", "NV-4.5.2", "R R R R R R"],
-    ["Module 5"],
+    ["Tài chính"],
     ["Nhà cung cấp, đơn mua, hợp đồng, chứng từ", "NV-5.1.1 → 5.1.4", "Y - Y - R -"],
     ["Bảo hành: nhập và tra cứu", "NV-5.2.1", "Y - Y R R -"],
     ["Quy tắc khấu hao, xem giá mua và giá trị còn lại", "NV-5.3.1, 5.3.2", "Y - Y - R -"],
-    ["Module 6"],
+    ["Triển khai từ xa"],
     ["Gói cài, đợt triển khai", "NV-6.1.1 → 6.1.3", "Y Y - - R -"],
     ["Soạn và chạy script từ xa", "NV-6.2.1, 6.2.2", "Y Y - - R -"],
     ["Duyệt chạy script", "NV-6.2.3", "Y - - - - -"],
-    ["Module 7"],
+    ["Báo cáo và tích hợp"],
     ["Dashboard theo vai trò", "NV-7.1.1", "R R R R R -"],
     ["Báo cáo dựng sẵn, trình tạo báo cáo, đặt lịch gửi", "NV-7.2.1, 7.2.2, 7.2.4", "Y Y Y Y Y -"],
     ["Truy vấn SQL trực tiếp", "NV-7.2.3", "Y Y - - - -"],
@@ -937,9 +937,9 @@
         return M.btn("Mở khóa", { sm: true, act: "user-unlock", arg: u.id }) + M.btn("Xóa", { sm: true, danger: true, act: "user-delete", arg: u.id, confirm: `Xóa hẳn tài khoản ${n}? Không khôi phục lại được.` });
       };
       const permNow = `<div class="table-scroll"><table><thead>${permHead()}</thead><tbody>${PERM_NOW.map(([name, cells]) => `<tr><td class="wrap">${M.esc(name)}</td>${cells.split(" ").map((c) => `<td class="center">${permCell(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-      const permPlan = `<div class="table-scroll"><table><thead><tr><th class="wrap">Chức năng</th><th>Nghiệp vụ</th>${M.ROLES.map((r) => `<th class="center wrap">${M.esc(r.label)}</th>`).join("")}</tr></thead><tbody>${PERM_PLAN.map((row) => row.length === 1
+      const permPlan = `<div class="table-scroll"><table><thead><tr><th class="wrap">Chức năng</th><th class="codes">Nghiệp vụ</th>${M.ROLES.map((r) => `<th class="center wrap">${M.esc(r.label)}</th>`).join("")}</tr></thead><tbody>${PERM_PLAN.map((row) => row.length === 1
         ? `<tr><td colspan="8" style="background:var(--surface-2)"><b class="small">${M.esc(row[0])}</b></td></tr>`
-        : `<tr><td class="wrap">${M.esc(row[0])}</td><td class="mono small">${M.esc(row[1])}</td>${row[2].split(" ").map((c) => `<td class="center">${permCell(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+        : `<tr><td class="wrap">${M.esc(row[0])}</td><td class="mono small codes">${M.esc(row[1])}</td>${row[2].split(" ").map((c) => `<td class="center">${permCell(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
       return M.page({
         title: "Tài khoản",
         sub: "Đổi vai trò hoặc khóa có hiệu lực ngay, kể cả với phiên đang đăng nhập.",
@@ -966,8 +966,8 @@
             title: "Bảng quyền",
             actions: '<span class="small">● Được thao tác - ○ Chỉ xem - – Không thấy</span>',
             body: M.tabs("perm-tabs", [
-              { key: "now", label: "Đang áp dụng (NT-2)", body: permNow },
-              { key: "plan", label: "Đề xuất cho phần chưa làm (mục 13)", body: `${permPlan}${M.cc("CC-19", "Ai được cấp quyền truy vấn SQL trực tiếp? NV-7.2.3 nêu cả Kiểm toán, bảng quyền hiện chỉ gán Quản trị hệ thống và Quản trị hạ tầng.")}` },
+              { key: "now", label: "Quyền cơ bản", body: permNow },
+              { key: "plan", label: "Quyền theo phân hệ", body: `${permPlan}${M.cc("CC-19", "Ai được cấp quyền truy vấn SQL trực tiếp? NV-7.2.3 nêu cả Kiểm toán, bảng quyền hiện chỉ gán Quản trị hệ thống và Quản trị hạ tầng.")}` },
             ]),
           })}`,
       });
@@ -1203,7 +1203,7 @@
                     ["ACS URL", '<span class="mono small">https://itam.onenet.vn/sso/acs</span>'],
                     ["Metadata của IdP", '<span class="mono small">https://adfs.onenet.vn/FederationMetadata/2007-06/FederationMetadata.xml</span>'],
                     ["Chứng chỉ IdP", '<span class="mono small">SHA-256 4A:9C:…:E1 - hết hạn 14/03/2028</span>'],
-                    ["Tự đăng ký khi có SSO", "Tạm giữ, chờ chốt CC-20"],
+                    ["Tự đăng ký khi có SSO", "Tắt"],
                   ])}
                   ${can ? `<div class="row" style="margin-top:12px">${M.btn("Bật SSO", { sm: true, primary: true, confirm: "Bật đăng nhập một lần cho toàn hệ thống? Tài khoản admin dự phòng vẫn đăng nhập được bằng mật khẩu.", msg: "Đã bật SSO (mockup). Lần đăng nhập đầu, tài khoản tự nối với hồ sơ nhân viên theo email." })}</div>` : ""}`,
               })}
@@ -1244,7 +1244,7 @@
     g[1] = value;
     return `Đã ánh xạ nhóm ${g[0]} sang vai trò ${M.roleLabel(value)}`;
   });
-  M.action("seg:dir-src", (v) => { if (v !== "ad") M.toast("Mockup: nguồn này chưa cấu hình. Chọn nguồn thật sau khi chốt CC-20."); });
+  M.action("seg:dir-src", (v) => { if (v !== "ad") M.toast("Mockup: nguồn này chưa cấu hình."); });
 
   /* ===================== NV-7.3.2, NV-7.3.3: Khóa API và webhook ===================== */
   let freshKey = null; // khóa vừa tạo: chỉ hiện đầy đủ đúng một lần
