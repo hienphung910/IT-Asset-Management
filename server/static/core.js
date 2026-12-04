@@ -321,6 +321,7 @@
     star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
     flow: "M5 3h6v6H5zM13 15h6v6h-6zM8 9v4a2 2 0 0 0 2 2h3",
     phone: "M7 2h10v20H7zM11 18h2",
+    calendar: "M4 5h16v16H4zM4 10h16M8 3v4M16 3v4",
   };
   M.icon = (name, cls) => `<svg class="icon ${cls || ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${I[name] || I.info}"/></svg>`;
 
@@ -437,6 +438,10 @@
   /* Ô nhập: M.field(label, controlHtml, { req, hint, full, err }) */
   M.field = (label, control, o = {}) => `<label class="field ${o.full ? "full" : ""} ${o.err ? "invalid" : ""}"><span>${M.esc(label)}${o.req ? ' <span class="req">*</span>' : ""}</span>${control}${o.hint ? `<span class="hint">${o.hint}</span>` : ""}${o.err ? `<span class="err">${M.esc(o.err)}</span>` : ""}</label>`;
   M.input = (name, o = {}) => `<input name="${name}" type="${o.type || "text"}" ${o.value != null ? `value="${M.esc(o.value)}"` : ""} ${o.ph ? `placeholder="${M.esc(o.ph)}"` : ""} ${o.req ? "required" : ""} ${o.ro ? "readonly" : ""} ${o.list ? `list="${o.list}"` : ""} ${o.attrs || ""}>`;
+  /* Ô ngày dd/mm/yyyy: gõ số thì tự chèn dấu "/" và nhảy sang tháng, năm; nút lịch mở bộ chọn ngày của
+     trình duyệt (mục "Ô ngày" phía dưới). Giá trị gửi đi vẫn là chuỗi dd/mm/yyyy như một ô chữ thường.
+     Ô chữ đứng trước ô type="date" ẩn để nhãn và hộp thoại đưa con trỏ vào đúng ô chữ. */
+  M.dateInput = (name, o = {}) => `<span class="date-in"><input name="${name}" type="text" data-date inputmode="numeric" maxlength="10" autocomplete="off" placeholder="dd/mm/yyyy" ${o.value != null ? `value="${M.esc(o.value)}"` : ""} ${o.req ? "required" : ""}><input type="date" class="date-native" tabindex="-1" aria-hidden="true"><button type="button" class="date-btn" data-date-pick aria-label="Chọn ngày trên lịch" title="Chọn ngày trên lịch">${M.icon("calendar")}</button></span>`;
   M.select = (name, options, value, o = {}) => `<select name="${name}" ${o.req ? "required" : ""} ${o.attrs || ""}>${o.blank ? `<option value="">${M.esc(o.blank)}</option>` : ""}${options.map((op) => {
     if (op.group) return `<optgroup label="${M.esc(op.group)}">${op.options.map(([v, l]) => `<option value="${M.esc(v)}" ${String(v) === String(value) ? "selected" : ""}>${M.esc(l)}</option>`).join("")}</optgroup>`;
     const [v, l] = Array.isArray(op) ? op : [op, op];
@@ -523,6 +528,7 @@
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       form.querySelectorAll(".field.invalid").forEach((f) => { f.classList.remove("invalid"); const e = f.querySelector(".err.js"); if (e) e.remove(); });
+      if (!checkDates(form)) return;
       const data = Object.fromEntries(new FormData(form).entries());
       const res = d.onSubmit ? d.onSubmit(data, form, arg) : undefined;
       if (res === false) return;
@@ -788,6 +794,92 @@
   };
   M.setTheme = (t) => { try { localStorage.setItem("itam-theme", t); } catch (e) {} M.applyTheme(t); };
 
+  /* ===================== Ô ngày (M.dateInput) =====================
+     Các trình bắt sự kiện ở đây chỉ nhận đúng ô có data-date / data-date-pick nên không cần bỏ qua #app:
+     màn thật dùng M.dateInput cũng chạy được. Chúng đăng ký trước các trình bắt chung bên dưới, nhờ vậy
+     hành động data-input của màn mẫu luôn thấy giá trị đã được sắp lại. */
+  const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
+  M.validDate = (s) => {
+    const m = DATE_RE.exec(String(s || "").trim());
+    if (!m) return false;
+    const d = new Date(+m[3], +m[2] - 1, +m[1]);
+    return d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1];
+  };
+  /* Sắp những gì đã gõ thành dd/mm/yyyy. Một chữ số không thể mở đầu ngày (4..9) hay tháng (2..9) thì
+     thêm số 0 và nhảy sang phần sau: "9" → "09/". Hai chữ số vượt quá 31 hay 12 thì tách ra: "32" là
+     ngày 03 tháng 2. Dấu "/" người dùng tự gõ sau khi đã nhảy thì bỏ qua. Khi đang xóa (deleting) không
+     tự thêm dấu "/" ở cuối, nếu không con trỏ sẽ kẹt lại sau dấu đó. */
+  function maskDate(raw, deleting) {
+    const iso = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*$/.exec(raw);   // dán ngày dạng 2026-12-04
+    if (iso) raw = `${iso[3]}/${iso[2]}/${iso[1]}`;
+    const seg = ["", "", ""], top = [31, 12];
+    let i = 0;
+    const put = (ch) => {
+      if (i === 2) { if (seg[2].length < 4) seg[2] += ch; return; }
+      if (!seg[i]) {
+        if (+ch * 10 > top[i]) { seg[i] = "0" + ch; i++; }
+        else seg[i] = ch;
+      } else if (+(seg[i] + ch) > top[i]) { seg[i] = "0" + seg[i]; i++; put(ch); }
+      else { seg[i] += ch; i++; }
+    };
+    for (const ch of raw) {
+      if (ch >= "0" && ch <= "9") put(ch);
+      else if (/[\/\-.\s]/.test(ch) && i < 2 && seg[i]) { seg[i] = seg[i].padStart(2, "0"); i++; }
+    }
+    const out = seg[0] + (i > 0 ? "/" : "") + seg[1] + (i > 1 ? "/" : "") + seg[2];
+    return deleting ? out.replace(/\/$/, "") : out;
+  }
+  /* Khi rời ô: sắp lại lần cuối (kể cả lúc sửa ở giữa chuỗi) và hiểu năm hai chữ số là 20xx. */
+  const tidyDate = (s) => maskDate(String(s || ""), true).replace(/^(\d{2}\/\d{2}\/)(\d{2})$/, "$120$2");
+  const clearFieldErr = (input) => {
+    const f = input.closest(".field.invalid");
+    if (!f) return;
+    f.classList.remove("invalid");
+    const e = f.querySelector(".err.js");
+    if (e) e.remove();
+  };
+  /* Gọi trước khi đọc dữ liệu form: ô ngày có giá trị mà không phải một ngày có thật thì báo lỗi tại ô. */
+  function checkDates(form) {
+    for (const el of form.querySelectorAll("[data-date]")) {
+      el.value = tidyDate(el.value);
+      if (el.value && !M.validDate(el.value)) return M.invalid(form, el.name, "Ngày không hợp lệ. Nhập dạng dd/mm/yyyy.");
+    }
+    return true;
+  }
+  /* Đang sửa ở giữa chuỗi thì để nguyên, lúc rời ô sẽ sắp lại. Đang gõ qua bộ gõ (isComposing) cũng để
+     nguyên cho tới compositionend: sự kiện input cuối của một lượt gõ vẫn còn isComposing. */
+  const remask = (t, deleting) => {
+    if (t.selectionStart !== t.value.length) return;
+    const v = maskDate(t.value, deleting);
+    if (v !== t.value) t.value = v;
+  };
+  document.addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (!t.matches("[data-date]")) return;
+    clearFieldErr(t);
+    if (!ev.isComposing) remask(t, /^delete/.test(ev.inputType || ""));
+  });
+  document.addEventListener("compositionend", (ev) => { if (ev.target.matches("[data-date]")) remask(ev.target, false); });
+  document.addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (t.matches("[data-date]")) { t.value = tidyDate(t.value); return; }
+    if (!t.matches(".date-native")) return;
+    /* Vừa chọn trên lịch (hoặc bấm Xóa trong lịch): chép sang ô chữ. */
+    const wrap = t.closest(".date-in"), text = wrap.querySelector("[data-date]");
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t.value);
+    text.value = m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+    wrap.querySelector("[data-date-pick]").focus();
+  });
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-date-pick]");
+    if (!btn) return;
+    const wrap = btn.closest(".date-in"), text = wrap.querySelector("[data-date]"), native = wrap.querySelector(".date-native");
+    const m = M.validDate(text.value) && DATE_RE.exec(text.value.trim());
+    native.value = m ? `${m[3]}-${m[2]}-${m[1]}` : "";
+    try { native.showPicker(); } catch (e) { text.focus(); }   // trình duyệt cũ không có showPicker: gõ tay
+  });
+
   document.addEventListener("click", (ev) => {
     const t = ev.target;
     /* Hộp thả ở thanh trên: bấm ra ngoài thì đóng, bấm một dòng bên trong cũng đóng. */
@@ -910,8 +1002,9 @@
     const form = ev.target.closest("form[data-form]");
     if (!form || form.closest("#app")) return;
     ev.preventDefault();
-    const data = Object.fromEntries(new FormData(form).entries());
     form.querySelectorAll(".field.invalid").forEach((f) => { f.classList.remove("invalid"); const e = f.querySelector(".err.js"); if (e) e.remove(); });
+    if (!checkDates(form)) return;
+    const data = Object.fromEntries(new FormData(form).entries());
     const fn = actions[form.dataset.form];
     if (fn) { const res = fn(form, data, ev); if (typeof res === "string") M.toast(res); }
     else M.toast(form.dataset.msg || "Đã lưu (bản mẫu, không ghi vào server).");

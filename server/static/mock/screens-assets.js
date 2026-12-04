@@ -216,9 +216,9 @@
       ${M.can("finance.view") ? M.panel({ title: "Mua sắm và bảo hành", body: `${M.codeChips(["NV-5.1.2", "NV-5.2.1"])}<div class="form-grid" style="margin-top:12px">
         ${M.field("Nhà cung cấp", M.select("vendor", D.vendors.filter((v) => v.active || v.id === pu.vendorId).map((v) => [v.id, v.name]), pu.vendorId, { blank: "Chưa có" }))}
         ${M.field("Số đơn mua (PO)", M.input("po", { value: pu.po, ph: "PO-2026-…" }))}
-        ${M.field("Ngày mua", M.input("pdate", { value: pu.date, ph: "dd/mm/yyyy" }))}
+        ${M.field("Ngày mua", M.dateInput("pdate", { value: pu.date }))}
         ${M.field("Giá mua (₫)", M.input("cost", { value: pu.cost, type: "number" }))}
-        ${M.field("Hết bảo hành", M.input("wend", { value: w.end, ph: "dd/mm/yyyy" }))}
+        ${M.field("Hết bảo hành", M.dateInput("wend", { value: w.end }))}
         ${M.field("Loại bảo hành", M.input("wtype", { value: w.type }))}
         <div class="full">${M.btn("Tra bảo hành theo serial", { sm: true, icon: "search", msg: "Đã tra theo serial qua API của hãng: hết hạn 12/03/2028 (ProSupport). Ô đang có giá trị nhập tay nên chưa ghi đè; bấm Áp dụng nếu đồng ý." })}</div>
       </div>` }) : ""}
@@ -459,7 +459,7 @@
           { group: "Vị trí", options: D.locations.map((l) => ["l:" + l.id, M.locPath(l.id)]) },
           { group: "Gắn vào tài sản khác", options: parents.map((x) => ["a:" + x.id, `${x.tag} - ${x.name}`]) },
         ], "", { blank: "Chọn một nơi nhận" }), { req: true })}
-        ${M.field("Ngày dự kiến trả (nếu cho mượn)", M.input("due", { ph: "dd/mm/yyyy" }))}
+        ${M.field("Ngày dự kiến trả (nếu cho mượn)", M.dateInput("due"))}
         ${M.field("Ghi chú", M.textarea("note", "", { rows: 2 }))}
         ${M.cc("CC-10", "Tài sản chưa được ký nhận có được coi là đã cấp phát không, và quá hạn bao lâu thì xử lý thế nào.")}`,
       onSubmit(d, form) {
@@ -543,7 +543,7 @@
       title: `Đề nghị thanh lý ${a.tag}`, submit: "Gửi đề nghị", danger: true,
       body: `${M.codeChips(["NV-2.2.4", "NV-5.3.2", "NV-5.1.4"])}
         <div class="form-grid">
-        ${M.field("Ngày thanh lý", M.input("date", { ph: "dd/mm/yyyy" }), { req: true })}
+        ${M.field("Ngày thanh lý", M.dateInput("date"), { req: true })}
         ${M.field("Hình thức", M.select("method", ["Bán thanh lý", "Tiêu hủy", "Tặng, cho"], "", { blank: "Chọn hình thức" }), { req: true })}
         ${M.field("Lý do", M.textarea("reason", "", { rows: 2 }), { req: true, full: true })}
         ${M.field("Giá trị thu hồi (₫)", M.input("value", { type: "number", value: 0 }))}
@@ -925,7 +925,7 @@
     body: `<div class="form-grid">${M.field("Tên đợt", M.input("name", { ph: "Kiểm kê quý IV - …" }), { req: true, full: true })}
       ${M.field("Phạm vi theo", M.select("by", [["loc", "Vị trí"], ["cat", "Danh mục"], ["unit", "Đơn vị"]], "loc"))}
       ${M.field("Giá trị", M.select("scope", D.locations.map((l) => [l.id, M.locPath(l.id)]), "l2"))}
-      ${M.field("Thời hạn", M.input("due", { ph: "dd/mm/yyyy" }), { req: true })}
+      ${M.field("Thời hạn", M.dateInput("due"), { req: true })}
       ${M.field("Người thực hiện", M.select("who", empOptions(), "e6"))}</div>`,
     onSubmit(d, form) {
       if (!d.name.trim()) return M.invalid(form, "name", "Nhập tên đợt.");

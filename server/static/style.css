@@ -439,6 +439,18 @@ textarea { height: auto; min-height: 84px; padding: 9px 11px; resize: vertical; 
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--ink); outline-offset: 0; border-color: var(--ink); }
 input[readonly] { background: var(--surface-2); }
+/* Ô ngày (M.dateInput): ô chữ dd/mm/yyyy, nút lịch nằm trong mép phải. Ô type="date" ẩn nằm ngay dưới
+   nút để bộ chọn ngày của trình duyệt bung ra đúng chỗ. */
+.date-in { position: relative; display: block; }
+.date-in > input[data-date] { padding-right: 40px; font-variant-numeric: tabular-nums; }
+.date-in > .date-native { position: absolute; right: 0; bottom: 0; width: 38px; height: 38px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.date-btn {
+  position: absolute; right: 1px; top: 1px; width: 36px; height: 36px; display: grid; place-items: center;
+  border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); cursor: pointer;
+}
+.date-btn:hover { color: var(--ink); background: var(--surface-2); }
+.date-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; color: var(--ink); }
+.date-btn .icon { width: 17px; height: 17px; }
 select {
   appearance: none; -webkit-appearance: none; padding-right: 32px; cursor: pointer;
   background-image: var(--select-arrow);

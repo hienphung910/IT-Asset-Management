@@ -1495,7 +1495,7 @@
   });
   M.defModal("sla-holiday", () => ({
     title: "Thêm ngày nghỉ lễ",
-    body: M.field("Ngày", M.input("date", { ph: "01/01/2028" }), { req: true }) + M.field("Tên ngày nghỉ", M.input("name"), { req: true }),
+    body: M.field("Ngày", M.dateInput("date"), { req: true }) + M.field("Tên ngày nghỉ", M.input("name"), { req: true }),
     submit: "Thêm",
     onSubmit(data, form) {
       if (!/^\d{2}\/\d{2}\/\d{4}/.test(data.date || "")) return M.invalid(form, "date", "Nhập ngày theo dạng dd/mm/yyyy.");

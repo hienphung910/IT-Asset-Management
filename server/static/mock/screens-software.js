@@ -298,8 +298,8 @@
       ${M.field("Loại bản quyền", M.select("type", Object.entries(LIC_TYPE), "", { blank: "Chọn loại" }), { req: true })}
       ${M.field("Số ghế", M.input("seats", { type: "number", attrs: 'min="1"' }), { req: true })}
       ${M.field("Khóa bản quyền", M.input("key", { ph: "XXXXX-XXXXX-…" }))}
-      ${M.field("Ngày mua", M.input("bought", { ph: "dd/mm/yyyy" }))}
-      ${M.field("Ngày hết hạn", M.input("expires", { ph: "dd/mm/yyyy, để trống nếu vĩnh viễn" }))}
+      ${M.field("Ngày mua", M.dateInput("bought"))}
+      ${M.field("Ngày hết hạn", M.dateInput("expires"), { hint: "Để trống nếu vĩnh viễn." })}
       ${M.field("Nhà cung cấp", M.select("vendor", D.vendors.filter((v) => v.active).map((v) => [v.id, v.name]), "v5"))}
       ${M.field("Chi phí (₫)", M.input("cost", { type: "number" }))}
     </div>`,
@@ -448,7 +448,7 @@
       title: `Ghi nhận gia hạn - ${l.software}`,
       body: `<div class="form-grid">
         ${M.field("Hết hạn hiện tại", M.input("cur", { value: l.expires || "Vĩnh viễn", ro: true }))}
-        ${M.field("Ngày hết hạn mới", M.input("to", { ph: "dd/mm/yyyy" }), { req: true })}
+        ${M.field("Ngày hết hạn mới", M.dateInput("to"), { req: true })}
         ${M.field("Chi phí gia hạn (₫)", M.input("cost", { type: "number" }), { req: true })}
         ${M.field("Số ghế sau gia hạn", M.input("seats", { type: "number", value: l.seats }))}
       </div>`,
@@ -657,7 +657,7 @@
     const x = M.find("eol", id);
     return {
       title: "Sửa ngày hết hỗ trợ",
-      body: `<p><b>${e(x.product)}</b></p>${M.field("Ngày hết hỗ trợ", M.input("date", { value: x.date }), { req: true, hint: "dd/mm/yyyy" })}`,
+      body: `<p><b>${e(x.product)}</b></p>${M.field("Ngày hết hỗ trợ", M.dateInput("date", { value: x.date }), { req: true })}`,
       submit: "Lưu",
       onSubmit(d, form) {
         if (!validDate(d.date)) return M.invalid(form, "date", "Ngày không hợp lệ. Nhập dạng dd/mm/yyyy.");
