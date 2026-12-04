@@ -2,6 +2,8 @@
 
 Mockup bấm được của toàn bộ hệ thống (7 module và phần nền tảng), dựng từ tài liệu nghiệp vụ chi tiết. Đây là bản thiết kế giao diện để duyệt trước khi làm tính năng: dữ liệu là dữ liệu mẫu, không có server, mọi thao tác chỉ chạy trong bộ nhớ của trang và mất khi tải lại.
 
+Thư mục này là bản chạy riêng, giữ lại để trình bày. Các màn này cũng đã được đưa vào giao diện của ứng dụng (`server/static/`, các màn chưa có tính năng thật nằm trong `server/static/mock/`); tính năng mới làm ở đó, bản trong thư mục này không tự cập nhật theo.
+
 ## Mở mockup
 
 Bấm đúp `index.html`, hoặc chạy một máy chủ tĩnh rồi mở `http://127.0.0.1:8765`:
@@ -17,7 +19,6 @@ python -m http.server 8765 --bind 127.0.0.1 --directory mockup
   - **Chú thích**: bật thì mỗi màn có chip mã nghiệp vụ (xanh: đã có code, cam: một phần, xám: chưa có), khung tím là điểm cần chốt (CC-x), khung vàng là ghi chú của mockup. Tắt để xem giao diện sạch.
   - **Bản đồ màn hình**: đối chiếu đủ 93 nghiệp vụ với màn hình, và bảng menu mỗi vai trò thấy.
   - **Luồng nghiệp vụ**: sáu luồng đi qua nhiều module, mỗi bước mở đúng màn thực hiện bước đó.
-  - **Giao diện**: gạt giữa giao diện theo trang mẫu Stitch (mặc định, `css/skin-stitch.css`) và giao diện "Phòng thiết bị" của ứng dụng hiện tại.
 - Thêm `?capture` vào địa chỉ (ví dụ `http://127.0.0.1:8765/?capture#/assets`) để ẩn dải vàng và chú thích. Chế độ này dùng khi chụp các màn sang Figma.
 - Màn đăng nhập ở `#/login`: gõ tên đăng nhập của một vai trò (quan.tm, nam.lh, ha.pt, anh.nd, huong.vt, linh.dm) với mật khẩu bất kỳ từ 8 ký tự.
 
@@ -26,8 +27,7 @@ python -m http.server 8765 --bind 127.0.0.1 --directory mockup
 | Tệp | Nội dung |
 | :--- | :--- |
 | `index.html` | Khung trang, nạp các tệp bên dưới theo thứ tự |
-| `css/mockup.css` | Giao diện gốc, dùng lại bảng màu và kiểu chữ của ứng dụng thật (`server/static/style.css`) |
-| `css/skin-stitch.css` | Giao diện theo trang mẫu Stitch: thanh bên navy, màu chính `#2563EB`, chữ Inter, nhãn trạng thái có chấm màu |
+| `css/mockup.css` | Giao diện gốc, cùng bảng màu và kiểu chữ với ứng dụng thật |
 | `js/core.js` | Router theo hash, vai trò và quyền, menu thanh bên, các hàm dựng thành phần (`M.page`, `M.table`, `M.panel`, `M.tabs`, hộp thoại…) |
 | `js/data.js` | Dữ liệu mẫu dùng chung: đơn vị, phòng ban, vị trí, danh mục, nhân viên, tài khoản, tài sản, biên bản, phụ kiện, thông báo |
 | `js/coverage.js` | Bảng đối chiếu 93 nghiệp vụ với màn hình, và sáu luồng nghiệp vụ |

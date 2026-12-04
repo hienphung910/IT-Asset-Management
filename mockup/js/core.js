@@ -584,13 +584,11 @@
   function mockbar() {
     if (M.capture) return "";
     const clean = document.body.classList.contains("clean");
-    const stitch = document.documentElement.classList.contains("skin-stitch");
     return `<div class="mockbar no-print">
       <b>MOCKUP</b><span class="desc">Dữ liệu mẫu - không có server - mọi thao tác chỉ minh họa</span>
       <span class="grow"></span>
       <label>Xem với vai trò ${M.select("mock-role", M.ROLES.map((r) => [r.key, r.label]), M.role, { attrs: 'data-mock-role aria-label="Vai trò"' })}</label>
       <button type="button" data-mock-notes class="${clean ? "" : "on"}" title="Hiện hoặc ẩn mã nghiệp vụ, ghi chú mockup và điểm cần chốt">Chú thích: ${clean ? "Tắt" : "Bật"}</button>
-      <button type="button" data-mock-skin title="Đổi giữa giao diện theo trang mẫu Stitch và giao diện Phòng thiết bị của ứng dụng hiện tại">Giao diện: ${stitch ? "Stitch" : "Phòng thiết bị"}</button>
       <a href="#/sitemap">Bản đồ màn hình</a>
       <a href="#/flows">Luồng nghiệp vụ</a>
     </div>`;
@@ -686,13 +684,6 @@
     if (t.closest("[data-theme-cycle]")) {
       const cur = document.documentElement.dataset.theme || "system";
       M.setTheme(cur === "system" ? "dark" : cur === "dark" ? "light" : "system");
-      return;
-    }
-    if (t.closest("[data-mock-skin]")) {
-      const on = !document.documentElement.classList.contains("skin-stitch");
-      M.store.set("skin", on ? "stitch" : "classic");
-      applySkin(on);
-      M.refresh();
       return;
     }
     if (t.closest("[data-mock-notes]")) {
@@ -806,17 +797,10 @@
 
   M.action("global-search", (form, data) => { M.go("search?q=" + encodeURIComponent(data.q || "")); });
 
-  /* Giao diện Stitch chỉ có bản sáng; tắt nó thì trả lại lựa chọn sáng/tối đã lưu. */
-  function applySkin(on) {
-    document.documentElement.classList.toggle("skin-stitch", on);
-    if (on) document.documentElement.dataset.theme = "light";
-    else { let t = null; try { t = localStorage.getItem("itam-theme"); } catch (e) {} if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }
-  }
   /* Chế độ chụp sang Figma (index.html?capture): bỏ dải mockup, tắt chú thích, thanh bên không dính. */
   M.capture = new URLSearchParams(location.search).has("capture");
 
   M.start = () => {
-    applySkin(M.store.get("skin", "stitch") === "stitch");
     if (M.capture) document.body.classList.add("capture", "clean");
     if (M.store.get("clean", "0") === "1") document.body.classList.add("clean");
     window.addEventListener("hashchange", () => render(false));

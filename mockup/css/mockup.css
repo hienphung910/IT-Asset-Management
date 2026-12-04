@@ -729,6 +729,29 @@ label, .field { display: flex; flex-direction: column; gap: 6px; font-weight: 50
 .chip.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 .dropzone { min-height: 48px; border: 1.5px dashed var(--line-strong); border-radius: var(--r-ctl); padding: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
+/* ===================== Bảng vừa khung ===================== */
+/* Mọi ô bảng được xuống dòng để bảng vừa khung, trừ mã, nhãn trạng thái và nút */
+td, th { white-space: normal; }
+td .tape, td .btn, td .mono { white-space: nowrap; }
+td .pill, td .led { white-space: normal; }
+td .btn + .btn { margin-top: 4px; }
+.cell-name { min-width: 120px; }
+.pill { max-width: 100%; white-space: normal; }
+/* Bảng nằm trong cột hẹp (lưới 2 cột, cột phụ): thu lề ngang của ô */
+.grid td, .grid th, .side-layout td, .side-layout th { padding-left: 10px; padding-right: 10px; }
+.grid td .tape, .side-layout td .tape { white-space: nowrap; }
+/* Cột nhãn của khối thông tin co theo bề rộng panel để giá trị không bị bóp ở cột hẹp */
+dl.kv { grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); }
+.side-layout > .stack dl.kv { grid-template-columns: minmax(96px, 42%) minmax(0, 1fr); gap: 10px 16px; }
+
+/* ===================== Chế độ chụp sang Figma (?capture) ===================== */
+/* Không có dải vàng; thanh bên và thanh trên không dính để khung chụp đủ chiều cao. */
+body.capture .app { min-height: 100vh; }
+body.capture .side { position: relative; top: 0; height: auto; min-height: 100vh; }
+body.capture .topbar { position: relative; top: 0; }
+body.capture .auth { min-height: 100vh; }
+body.capture .toast { display: none !important; }
+
 /* ===================== Màn hình nhỏ ===================== */
 @media (max-width: 1100px) {
   .side-layout, .side-layout.left { grid-template-columns: 1fr; }
