@@ -1,4 +1,6 @@
-// Web UI Module 2: HTML + JavaScript thuần, gọi API của FastAPI.
+// Các màn thật: HTML + JavaScript thuần, gọi API của FastAPI.
+// Khung trang (thanh bên, thanh trên) và điều hướng nằm ở core.js; tệp này đăng ký từng màn với nó
+// bằng M.real() (xem bảng routes gần cuối tệp) và vẽ nội dung vào #app.
 // Ngôn ngữ hình ảnh: mã tài sản = băng nhãn vàng, trạng thái = đèn LED, tem in = nhãn thật.
 
 // ===================== Hằng số =====================
@@ -9,7 +11,9 @@ const STATUS = {
   broken: "Hỏng / Chờ thanh lý",
   archived: "Đã thanh lý",
 };
-const $app = document.getElementById("app");
+// Vùng nội dung của màn thật. core.js vẽ lại khung trang mỗi lần đổi trang, nên phần tử này được lấy lại
+// trước mỗi lần vẽ (M.hooks.open và requireLogin).
+let $app = null;
 
 // ===================== Tài khoản & quyền =====================
 // Nhãn vai trò, cùng thứ tự và nội dung với ROLE_LABELS trong app/permissions.py
@@ -38,26 +42,6 @@ const ICONS = {
 };
 function icon(name) {
   return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
-}
-
-// ===================== Giao diện sáng / tối =====================
-const THEME_KEY = "itam-theme";
-function getTheme() {
-  try { return localStorage.getItem(THEME_KEY) || "system"; } catch { return "system"; }
-}
-function applyTheme(pref) {
-  const root = document.documentElement;
-  if (pref === "light" || pref === "dark") root.dataset.theme = pref;
-  else delete root.dataset.theme;
-  document.querySelectorAll("[data-theme-btn]").forEach(b => {
-    const on = b.dataset.themeBtn === pref;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-pressed", on);
-  });
-}
-function setTheme(pref) {
-  try { localStorage.setItem(THEME_KEY, pref); } catch {}
-  applyTheme(pref);
 }
 
 // ===================== Tiện ích =====================
@@ -868,27 +852,10 @@ async function viewEmployee(id) {
 // ===================== Đăng nhập / đăng ký =====================
 let authScreen = false;  // đang hiện màn đăng nhập hoặc đăng ký
 
-// Thanh trên: ẩn menu khi chưa đăng nhập, ẩn mục không có quyền, hiện tài khoản đang dùng
-function renderChrome() {
-  document.querySelector(".nav").hidden = !me;
-  document.querySelectorAll("[data-perm]").forEach(el => (el.hidden = !can(el.dataset.perm)));
-  const box = document.getElementById("userbox");
-  box.hidden = !me;
-  box.open = false;
-  box.innerHTML = me ? `
-    <summary aria-label="Menu tài khoản" title="${esc(me.full_name)} · ${ROLES[me.role]}">
-      <span class="tile">${esc(initials(me.full_name))}</span>
-      <span class="userbox-text">
-        <span class="userbox-name">${esc(me.full_name)}</span>
-        <span class="role">${ROLES[me.role]}</span>
-      </span>
-    </summary>
-    <div class="usermenu-list">
-      <a href="#/settings">Cài đặt</a>
-      <hr>
-      <button type="button" id="logout">Đăng xuất</button>
-    </div>` : "";
-  if (me) box.querySelector("#logout").onclick = logout;
+// Ghi nhận tài khoản đang đăng nhập và báo cho khung trang (core.js): menu hiện theo quyền của tài khoản này
+function setMe(user) {
+  me = user;
+  M.setUser(user);
 }
 
 async function logout() {
@@ -900,8 +867,9 @@ async function logout() {
 // trang đang mở dở (ví dụ trang tài sản vừa quét từ tem QR).
 function requireLogin() {
   if (authScreen) return;
-  me = null;
-  renderChrome();
+  setMe(null);
+  M.bare();  // bỏ khung trang, chỉ còn ô #app trống
+  $app = document.getElementById("app");
   viewAuth("login");
 }
 
@@ -958,12 +926,11 @@ function viewAuth(mode, username = "", notice = "") {
     const f = formData(form);
     try {
       if (isLogin) {
-        me = await api("/auth/login", { method: "POST", body: { username: f.username, password: f.password } });
+        setMe(await api("/auth/login", { method: "POST", body: { username: f.username, password: f.password } }));
         authScreen = false;
         document.getElementById("toast").hidden = true;  // bỏ thông báo lỗi đăng nhập còn sót
-        renderChrome();
         refreshPendingCount();
-        router();
+        M.refresh();  // vẽ trang theo location.hash đang có (không đổi lúc hiện màn đăng nhập)
       } else {
         const u = await api("/auth/register", {
           method: "POST",
@@ -1031,7 +998,7 @@ function viewSettings() {
         <small class="field-hint">Mặc định theo cài đặt sáng/tối của máy. Lựa chọn được lưu trên trình duyệt này.</small>
       </section>
     </div>`;
-  applyTheme(getTheme());  // đánh dấu nút đang chọn
+  M.applyTheme(M.getTheme());  // đánh dấu nút đang chọn
 
   const profile = $app.querySelector("#profile-form");
   watchFieldErrors(profile);
@@ -1039,9 +1006,9 @@ function viewSettings() {
     e.preventDefault();
     if (!checkFields(profile, [{ name: "full_name", label: "Họ tên", required: true, validate: fullNameRule }])) return;
     try {
-      me = await api("/auth/me", { method: "PATCH", body: { full_name: profile.full_name.value } });
+      setMe(await api("/auth/me", { method: "PATCH", body: { full_name: profile.full_name.value } }));
       profile.full_name.value = me.full_name;
-      renderChrome();
+      M.syncChrome();  // tên mới lên thanh trên
       toast("Đã lưu thông tin");
     } catch (err) {
       showFormError(profile, err);
@@ -1072,15 +1039,16 @@ function viewSettings() {
 }
 
 // ===================== Tài khoản (chỉ admin) =====================
-// Số yêu cầu chờ duyệt, hiện cạnh mục "Tài khoản" trên thanh trên
+// Số yêu cầu chờ duyệt, hiện cạnh mục "Tài khoản & phân quyền" trên thanh bên
 async function refreshPendingCount(users) {
-  const el = document.getElementById("pending-count");
-  if (!can("user.manage")) { el.hidden = true; return; }
-  try { users = users || await api("/users"); } catch { return; }
-  const n = users.filter(u => u.status === "pending").length;
-  el.textContent = n;
-  el.title = `${n} tài khoản chờ duyệt`;
-  el.hidden = !n;
+  let n = 0;
+  if (can("user.manage")) {
+    try { users = users || await api("/users"); } catch { return; }
+    n = users.filter(u => u.status === "pending").length;
+  }
+  if (M.counts.users === n) return;
+  M.counts.users = n;
+  M.syncChrome();
 }
 
 async function viewUsers() {
@@ -1155,7 +1123,7 @@ async function viewUsers() {
       try {
         await api(`/users/${u.id}`, { method: "PATCH", body: { employee_id: link.value ? Number(link.value) : null } });
         toast(link.value ? `Đã nối ${u.username} với ${link.selectedOptions[0].textContent}` : `Đã bỏ nối hồ sơ nhân viên của ${u.username}`);
-        if (u.id === me.id) { me = await api("/auth/me"); renderChrome(); }
+        if (u.id === me.id) { setMe(await api("/auth/me")); M.syncChrome(); }
       } catch (err) {
         showError(err);
       }
@@ -1402,74 +1370,52 @@ python itam_agent.py run</pre>`;
   }));
 }
 
-// ===================== Điều hướng (hash router) =====================
-// Phần tử thứ ba (nếu có) là quyền cần có để mở trang
+// ===================== Đăng ký màn thật với khung trang =====================
+// Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
+// Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
+// Đường dẫn #/assets/:id đã nằm trên tem QR đã in, không đổi được.
 const routes = [
-  [/^#\/assets$/, () => viewAssetList()],
-  [/^#\/assets\/new$/, () => viewAssetForm(null), "asset.write"],
-  [/^#\/assets\/(\d+)\/edit$/, m => viewAssetForm(Number(m[1])), "asset.write"],
-  [/^#\/assets\/(\d+)$/, m => viewAssetDetail(Number(m[1]))],
-  [/^#\/employees$/, () => viewSimple(SIMPLE.employees), "asset.view_all"],
-  [/^#\/employees\/(\d+)$/, m => viewEmployee(Number(m[1])), "asset.view_all"],
-  [/^#\/locations$/, () => viewSimple(SIMPLE.locations), "asset.view_all"],
-  [/^#\/categories$/, () => viewSimple(SIMPLE.categories), "asset.view_all"],
-  [/^#\/agents$/, () => viewAgents(), "asset.view_all"],
-  [/^#\/users$/, () => viewUsers(), "user.manage"],
-  [/^#\/settings$/, () => viewSettings()],
+  ["assets", () => viewAssetList(), null, "assets", "Tài sản"],
+  ["assets/new", () => viewAssetForm(null), "asset.write", "assets", "Thêm tài sản"],
+  ["assets/:id/edit", p => viewAssetForm(Number(p.id)), "asset.write", "assets", "Sửa tài sản"],
+  ["assets/:id", p => viewAssetDetail(Number(p.id)), null, "assets", "Tài sản"],
+  ["employees", () => viewSimple(SIMPLE.employees), "asset.view_all", "employees", "Nhân viên"],
+  ["employees/:id", p => viewEmployee(Number(p.id)), "asset.view_all", "employees", "Nhân viên"],
+  ["locations", () => viewSimple(SIMPLE.locations), "asset.view_all", "locations", "Vị trí"],
+  ["categories", () => viewSimple(SIMPLE.categories), "asset.view_all", "categories", "Danh mục"],
+  ["agents", () => viewAgents(), "asset.view_all", "agents", "Agent"],
+  ["users", () => viewUsers(), "user.manage", "users", "Tài khoản"],
+  ["settings", () => viewSettings(), null, null, "Cài đặt"],
 ];
+for (const [path, view, perm, nav, title] of routes) M.real(path, { view, perm, nav, title });
 
-async function router() {
-  if (!me) { requireLogin(); return; }
-  document.getElementById("userbox").open = false;  // đổi trang thì đóng menu tài khoản
-  const hash = location.hash || "#/assets";
-  const section = hash.split("/")[1];
-  document.querySelectorAll("[data-nav]").forEach(a => {
-    const on = a.dataset.nav === section;
-    a.classList.toggle("active", on);
-    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-  });
-
-  for (const [pattern, view, perm] of routes) {
-    const m = hash.match(pattern);
-    if (m) {
-      if (perm && !can(perm)) {
-        toast("Tài khoản của bạn không có quyền mở trang này.", true);
-        location.hash = "#/assets";
-        return;
-      }
-      try {
-        await view(m);
-        window.scrollTo(0, 0);
-      } catch (err) {
-        if (!err.authRequired) $app.innerHTML = `<p class="error">${esc(err.message)}</p>`;
-      }
-      return;
-    }
+// core.js đã vẽ khung và một ô #app trống; vẽ nội dung của màn thật vào đó
+M.hooks.open = async (def, params) => {
+  const box = ($app = document.getElementById("app"));
+  try {
+    await def.view(params);
+  } catch (err) {
+    if (!err.authRequired) box.innerHTML = `<p class="error">${esc(err.message)}</p>`;
   }
-  location.hash = "#/assets";
-}
+};
+M.hooks.login = requireLogin;  // core.js gọi khi chưa có tài khoản đăng nhập
+M.hooks.logout = logout;       // nút Đăng xuất ở menu tài khoản trên thanh trên
 
 // ===================== Khởi động =====================
 async function start() {
   try {
-    me = await api("/auth/me");  // 401 thì api() tự hiện màn đăng nhập
+    setMe(await api("/auth/me"));  // 401 thì api() tự hiện màn đăng nhập
   } catch (err) {
-    if (!err.authRequired) $app.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+    if (!err.authRequired) document.getElementById("root").innerHTML = `<p class="error" style="padding:24px">${esc(err.message)}</p>`;
     return;
   }
-  renderChrome();
   refreshPendingCount();
-  router();
+  M.refresh();
 }
 
-applyTheme(getTheme());
 document.addEventListener("click", e => {
   // Nút chọn giao diện nằm trong trang Cài đặt (vẽ lại mỗi lần mở) nên bắt sự kiện ở document
   const themeBtn = e.target.closest("[data-theme-btn]");
-  if (themeBtn) setTheme(themeBtn.dataset.themeBtn);
-  // Bấm ra ngoài thì đóng menu tài khoản
-  const menu = document.getElementById("userbox");
-  if (menu.open && !menu.contains(e.target)) menu.open = false;
+  if (themeBtn) M.setTheme(themeBtn.dataset.themeBtn);
 });
-window.addEventListener("hashchange", router);
 start();

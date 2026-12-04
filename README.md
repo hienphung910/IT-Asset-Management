@@ -6,8 +6,8 @@ Repo có hai phần:
 
 | Phần | Thư mục | Là gì |
 |---|---|---|
-| Ứng dụng | `server/` | Bản chạy thật. Hiện làm phần vòng đời và cấp phát tài sản, cùng phần quét máy qua agent |
-| Mockup giao diện | `mockup/` | Bản thiết kế bấm được của toàn bộ hệ thống (7 module), chỉ có dữ liệu mẫu, không cần server. Xem `mockup/README.md` |
+| Ứng dụng | `server/` | Bản chạy thật. Hiện làm phần vòng đời và cấp phát tài sản, cùng phần quét máy qua agent. Giao diện đã có sẵn khung của cả 7 module: phần chưa làm hiện dưới dạng màn mẫu |
+| Mockup giao diện | `mockup/` | Bản thiết kế bấm được của toàn bộ hệ thống (7 module), chỉ có dữ liệu mẫu, không cần server. Dùng để trình bày. Xem `mockup/README.md` |
 
 ## Ứng dụng làm được gì
 
@@ -36,6 +36,10 @@ Repo có hai phần:
 - Phải đăng nhập mới dùng được. Mỗi tài khoản có một trong sáu vai trò (bảng dưới).
 - Giao diện theo cài đặt sáng/tối của máy, đổi được trong trang Cài đặt.
 
+**Màn thật và màn mẫu**
+
+Thanh bên liệt kê màn hình của cả 7 module. Mục chữ màu đậm là màn đã có tính năng thật, đọc và ghi dữ liệu qua server. Mục chữ màu nhạt là màn mẫu của nghiệp vụ chưa làm: trên cùng có dải vàng "BẢN MẪU", dữ liệu là dữ liệu mẫu, thao tác không được lưu và mất khi tải lại trang. Ô "Xem bản mẫu với vai trò" trên dải vàng chỉ đổi cách màn mẫu hiển thị, không đổi quyền của tài khoản đang đăng nhập.
+
 ## Tài khoản và vai trò
 
 | Vai trò | Được làm gì |
@@ -49,7 +53,7 @@ Repo có hai phần:
 
 - Ai cũng tự đăng ký được và chọn vai trò mong muốn (trừ Quản trị hệ thống). Tài khoản mới phải chờ quản trị hệ thống duyệt mới đăng nhập được; khi duyệt có thể đổi vai trò.
 - Tài khoản quản trị đầu tiên lấy từ `.env`.
-- Tài khoản đăng nhập khác với mục Nhân viên trên menu. Nhân viên là danh sách người nhận tài sản, không cần có tài khoản. Quản trị hệ thống nối một tài khoản với một hồ sơ nhân viên ở trang Tài khoản; tài khoản vai trò Nhân viên phải được nối thì mới thấy tài sản của mình.
+- Tài khoản đăng nhập khác với mục Nhân viên trên thanh bên. Nhân viên là danh sách người nhận tài sản, không cần có tài khoản. Quản trị hệ thống nối một tài khoản với một hồ sơ nhân viên ở trang Tài khoản; tài khoản vai trò Nhân viên phải được nối thì mới thấy tài sản của mình.
 - Tài khoản đã từng thao tác trên tài sản hoặc đã tạo mã kết nạp thì không xóa được, chỉ khóa được, để nhật ký luôn còn tên người làm.
 - Bấm vào tên mình ở góc phải thanh trên để mở Cài đặt (đổi họ tên, mật khẩu, giao diện) và Đăng xuất.
 - Trang Tài khoản có bảng quyền theo vai trò đúng như server đang áp dụng.
@@ -119,6 +123,8 @@ python -m http.server 8765 --bind 127.0.0.1 --directory mockup
 
 Mockup không gọi server và không lưu gì: mọi thao tác chỉ chạy trong bộ nhớ của trang và mất khi tải lại. Cách duyệt (đổi vai trò, bật chú thích, bản đồ màn hình) ghi trong `mockup/README.md`.
 
+Các màn của mockup cũng nằm trong ứng dụng dưới dạng màn mẫu (`server/static/mock/`). Tính năng mới làm trong ứng dụng; thư mục `mockup/` giữ nguyên để trình bày và không tự cập nhật theo.
+
 ## Agent quét máy
 
 Agent là một tệp Python duy nhất (`server/agent/itam_agent.py`), chỉ cần Python 3.8 trở lên trên máy trạm, không cài thêm thư viện. Server tự phát tệp này ở `/api/agent/script`.
@@ -176,6 +182,11 @@ server/
   app/                 code phía server: API, bảng dữ liệu, quy tắc cấp phát và thu hồi
   agent/               agent chạy trên máy trạm (một tệp Python, server tự phát cho máy trạm tải)
   static/              giao diện web của ứng dụng
+    index.html         nạp các tệp dưới đây theo thứ tự
+    style.css          bảng màu, khung trang và các thành phần dùng chung
+    core.js            khung trang, thanh bên, điều hướng và bộ hàm dựng thành phần (M.*)
+    app.js, app.css    các màn đã có tính năng thật
+    mock/              các màn mẫu và dữ liệu mẫu của nghiệp vụ chưa làm
   requirements.txt     danh sách thư viện Python
 mockup/
   index.html           mở tệp này để xem mockup
