@@ -668,8 +668,10 @@
         ${M.field("Tên gợi nhớ", M.input("name", { value: c.name }), { req: true })}
         ${M.field("Tài khoản / định danh", M.input("ident", { value: c.ident === "—" ? "" : c.ident, ph: "ONENET\\svc-itam-scan" }), { full: true })}
         ${M.field("Giá trị bí mật mới", '<textarea name="secret" rows="3" placeholder="Để trống nếu giữ nguyên"></textarea>', { full: true, hint: "Giá trị đang lưu không xem lại được. Đổi loại thì phải nhập giá trị mới." })}
+        <div class="field full">Mục tiêu quét dùng bộ này<div class="row">${D.scanTargets.map((t) => M.checkbox("t_" + t.id, t.name, t.creds.includes(c.id))).join("")}</div></div>
+        <div class="field full">Kết nối ảo hóa, cloud, MDM dùng bộ này<div class="row">${D.connectors.map((n) => M.checkbox("n_" + n.id, n.platform + (n.credId && n.credId !== c.id ? ` (đang dùng "${credName(n.credId)}")` : ""), n.credId === c.id)).join("")}</div><span class="hint">Mỗi kết nối chỉ dùng một bộ: chọn kết nối đang dùng bộ khác thì kết nối đó chuyển sang bộ này.</span></div>
       </div>
-      ${M.kv([["Đang dùng bởi", e(usedBy(c.id).join(", ") || "Chưa dùng")], ["Cập nhật", `${e(c.updated)} - ${e(c.by)}`]])}`,
+      ${M.kv([["Cập nhật", `${e(c.updated)} - ${e(c.by)}`]])}`,
       submit: "Lưu thay đổi",
       onSubmit(d, form) {
         const name = (d.name || "").trim();
@@ -677,12 +679,19 @@
         const secret = (d.secret || "").trim();
         if (!name) return M.invalid(form, "name", "Chưa nhập tên gợi nhớ.");
         if (d.type !== c.type && !secret) return M.invalid(form, "secret", "Đổi loại thì phải nhập giá trị bí mật mới.");
+        const dropped = D.connectors.find((n) => n.credId === c.id && !d["n_" + n.id]);
+        if (dropped) return M.invalid(form, "n_" + dropped.id, `Kết nối "${dropped.platform}" phải có một bộ thông tin xác thực. Muốn bỏ thì chọn bộ khác cho kết nối này ở trang Ảo hóa, cloud, MDM.`);
+        const targetsOn = D.scanTargets.filter((t) => !!d["t_" + t.id] !== t.creds.includes(c.id));
+        const connectorsOn = D.connectors.filter((n) => d["n_" + n.id] && n.credId !== c.id);
         const changed = [];
         if (d.type !== c.type) changed.push("loại");
         if (name !== c.name) changed.push("tên");
         if (ident !== c.ident) changed.push("tài khoản");
         if (secret) changed.push("giá trị bí mật");
+        if (targetsOn.length || connectorsOn.length) changed.push("nơi dùng");
         if (!changed.length) return "Không có thay đổi.";
+        targetsOn.forEach((t) => { t.creds = d["t_" + t.id] ? t.creds.concat(c.id) : t.creds.filter((x) => x !== c.id); });
+        connectorsOn.forEach((n) => { n.credId = c.id; });
         const oldName = c.name;
         Object.assign(c, { type: d.type, name, ident, updated: "27/11/2026", by: M.me().user });
         logCred(`Sửa (${changed.join(", ")})`, name !== oldName ? `${oldName} → ${name}` : name);
