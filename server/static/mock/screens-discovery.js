@@ -637,12 +637,13 @@
   /* ===================== Thông tin xác thực dùng để quét (NV-1.1.1) ===================== */
   const usedBy = (credId) => D.scanTargets.filter((t) => t.creds.includes(credId)).map((t) => t.name)
     .concat(D.connectors.filter((c) => c.credId === credId).map((c) => c.platform));
+  const CRED_TYPES = ["Tài khoản Windows/AD", "Khóa SSH", "Chuỗi SNMP", "Khóa API vCenter", "Khóa API cloud"];
   const logCred = (action, cred) => D.credLog.unshift({ at: nowText, who: M.me().user, action, cred, ip: "10.10.2.15" });
 
   M.defModal("cred-add", () => ({
     title: "Thêm thông tin xác thực",
     body: `<div class="form-grid">
-      ${M.field("Loại", M.select("type", ["Tài khoản Windows/AD", "Khóa SSH", "Chuỗi SNMP", "Khóa API vCenter", "Khóa API cloud"], "Tài khoản Windows/AD"), { req: true })}
+      ${M.field("Loại", M.select("type", CRED_TYPES, "Tài khoản Windows/AD"), { req: true })}
       ${M.field("Tên gợi nhớ", M.input("name", { ph: "Ví dụ: AD dịch vụ quét" }), { req: true })}
       ${M.field("Tài khoản / định danh", M.input("ident", { ph: "ONENET\\svc-itam-scan" }), { full: true })}
       ${M.field("Giá trị bí mật", '<textarea name="secret" rows="3" placeholder="Mật khẩu, khóa riêng SSH, chuỗi community hoặc khóa API"></textarea>', { req: true, full: true, hint: "Lưu xong không xem lại được." })}
@@ -662,12 +663,30 @@
     logCred("Xem", c.name);
     return {
       title: c.name,
-      body: `${M.kv([["Loại", e(c.type)], ["Tài khoản / định danh", `<span class="mono">${e(c.ident)}</span>`], ["Giá trị bí mật", '<span class="mono">••••••••••••••••</span>'], ["Đang dùng bởi", e(usedBy(c.id).join(", ") || "Chưa dùng")], ["Cập nhật", `${e(c.updated)} - ${e(c.by)}`]])}
-        ${M.field("Đổi giá trị bí mật", '<input type="password" name="secret" placeholder="Để trống nếu giữ nguyên">')}`,
+      body: `<div class="form-grid">
+        ${M.field("Loại", M.select("type", CRED_TYPES, c.type), { req: true })}
+        ${M.field("Tên gợi nhớ", M.input("name", { value: c.name }), { req: true })}
+        ${M.field("Tài khoản / định danh", M.input("ident", { value: c.ident === "—" ? "" : c.ident, ph: "ONENET\\svc-itam-scan" }), { full: true })}
+        ${M.field("Giá trị bí mật mới", '<textarea name="secret" rows="3" placeholder="Để trống nếu giữ nguyên"></textarea>', { full: true, hint: "Giá trị đang lưu không xem lại được. Đổi loại thì phải nhập giá trị mới." })}
+      </div>
+      ${M.kv([["Đang dùng bởi", e(usedBy(c.id).join(", ") || "Chưa dùng")], ["Cập nhật", `${e(c.updated)} - ${e(c.by)}`]])}`,
       submit: "Lưu thay đổi",
-      onSubmit(d) {
-        if ((d.secret || "").trim()) { c.updated = "27/11/2026"; c.by = M.me().user; logCred("Sửa (đổi giá trị bí mật)", c.name); return `Đã đổi giá trị bí mật của "${c.name}"`; }
-        return "Không có thay đổi.";
+      onSubmit(d, form) {
+        const name = (d.name || "").trim();
+        const ident = (d.ident || "").trim() || "—";
+        const secret = (d.secret || "").trim();
+        if (!name) return M.invalid(form, "name", "Chưa nhập tên gợi nhớ.");
+        if (d.type !== c.type && !secret) return M.invalid(form, "secret", "Đổi loại thì phải nhập giá trị bí mật mới.");
+        const changed = [];
+        if (d.type !== c.type) changed.push("loại");
+        if (name !== c.name) changed.push("tên");
+        if (ident !== c.ident) changed.push("tài khoản");
+        if (secret) changed.push("giá trị bí mật");
+        if (!changed.length) return "Không có thay đổi.";
+        const oldName = c.name;
+        Object.assign(c, { type: d.type, name, ident, updated: "27/11/2026", by: M.me().user });
+        logCred(`Sửa (${changed.join(", ")})`, name !== oldName ? `${oldName} → ${name}` : name);
+        return `Đã lưu thay đổi của "${name}"`;
       },
     };
   });
