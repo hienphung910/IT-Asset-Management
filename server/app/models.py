@@ -270,6 +270,10 @@ class Agent(Base):
     def mac_address(self) -> str | None:
         return self._reported("mac_address")
 
+    @property
+    def software_count(self) -> int | None:
+        return self._reported("software_count")
+
 
 class AssetSoftware(Base):
     """Phần mềm đang cài trên một tài sản, theo báo cáo gần nhất. Ngoài id, cả ba cột hợp

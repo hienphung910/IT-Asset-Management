@@ -19,7 +19,7 @@ from ..database import get_db
 from ..models import AGENT_ACTIVE, AGENT_REVOKED, Agent, Asset, EnrollmentCode, User
 from ..permissions import AGENT_LINK, AGENT_MANAGE, ASSET_WRITE, VIEW_ALL
 from ..schemas import (
-    AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn, EnrollmentCodeCreated,
+    AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn, EnrollmentCodeCreated,
     EnrollmentCodeIn, EnrollmentCodeOut,
 )
 from ..services import custody, inventory
@@ -90,7 +90,9 @@ def report(data: AgentReportIn, request: Request, db: Session = Depends(get_db),
     """Nhận một báo cáo cấu hình. Agent chưa gắn với tài sản nào thì thử so khớp lại ở mỗi lần
     báo cáo; khớp chắc chắn thì tự gắn, không thì máy nằm ở danh sách chờ xác nhận."""
     payload = data.model_dump()  # chỉ lưu dữ liệu đã qua kiểm tra, không lưu nguyên body
-    agent.software = payload.pop("software")
+    agent.software = inventory.unique_software(payload.pop("software"))
+    # Số phần mềm ghi kèm báo cáo để danh sách agent hiện được mà không phải tải cột software
+    payload["software_count"] = len(agent.software)
     agent.report = payload
     agent.hostname = data.hostname or agent.hostname
     agent.platform = data.platform or agent.platform
@@ -202,6 +204,23 @@ def revoke_code(code_id: int, db: Session = Depends(get_db)):
 @router.get("/agents", response_model=list[AgentOut])
 def list_agents(db: Session = Depends(get_db)):
     return db.scalars(select(Agent).order_by(Agent.id.desc())).all()
+
+
+@router.get("/agents/{agent_id}", response_model=AgentDetailOut)
+def agent_detail(agent_id: int, db: Session = Depends(get_db)):
+    """Báo cáo gần nhất của một agent: cấu hình máy và phần mềm đã cài. Đọc từ chính agent
+    (dữ liệu của nguồn), nên xem được cả máy đang chờ xác nhận lẫn agent đã thu hồi; với agent
+    đã gắn, đây cũng là dữ liệu đang có trong hồ sơ kỹ thuật của tài sản."""
+    agent = _get_agent(db, agent_id)
+    report = agent.report or {}
+    software = sorted(agent.software or [],
+                      key=lambda s: (s["name"].casefold(), (s.get("version") or "").casefold()))
+    return {
+        **AgentOut.model_validate(agent).model_dump(),
+        "bios_uuid": report.get("bios_uuid"), "os_version": report.get("os_version"),
+        "hardware": inventory.hardware_of(report) if agent.report else None,
+        "software": [{"name": s["name"], "version": s.get("version") or ""} for s in software],
+    }
 
 
 @router.post("/agents/{agent_id}/link", response_model=AgentOut)

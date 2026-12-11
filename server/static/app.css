@@ -300,10 +300,19 @@
   .software th { position: sticky; top: 0; }
   .software td { padding: 7px 12px; font-size: 13px; white-space: normal; word-break: break-word; }
   .software input { margin-top: 10px; max-width: 320px; }
+  .software h3 { font-size: 14px; font-weight: 600; margin: 0; }
+  tr.agent-detail > td { background: var(--surface-2); padding: 16px 20px; }
+  /* Bảng agent rộng hơn khung và cuộn ngang; khối chi tiết bám theo phần đang nhìn thấy
+     của khung (100cqw = bề rộng khung cuộn) thay vì trải theo cả bề rộng bảng. */
+  .table-scroll.has-detail { container-type: inline-size; }
+  .agent-detail-body { position: sticky; left: 20px; width: calc(100cqw - 40px); display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.3fr); gap: 24px; align-items: start; }
+  .agent-detail-body .note-hint { margin: 0 0 12px; }
+  .agent-detail-body .software .table-scroll { background: var(--surface); }
 
   /* ===================== Màn hình nhỏ ===================== */
   @media (max-width: 1000px) {
     .detail-grid { grid-template-columns: 1fr; }
+    .agent-detail-body { grid-template-columns: 1fr; }
     .label-side { position: static; max-width: 360px; }
   }
   @media (max-width: 760px) {

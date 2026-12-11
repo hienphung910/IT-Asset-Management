@@ -563,15 +563,10 @@ function logItem(h) {
     </li>`;
 }
 
-// Hồ sơ kỹ thuật do agent báo cáo (CPU, RAM, ổ đĩa, mạng, phần mềm).
-// inv = null: tài khoản không được xem (vai trò Nhân viên) nên không vẽ gì.
-function inventoryPanel(a, inv) {
-  if (!inv) return "";
-  if (!inv.last_seen) {
-    return `<section class="panel"><h2>Hồ sơ kỹ thuật</h2>
-      <p class="note-hint">Chưa có dữ liệu: chưa có agent nào báo cáo cho tài sản này.</p></section>`;
-  }
-  const hw = inv.hardware || {};
+// Cấu hình máy do agent báo cáo. Dùng chung cho hồ sơ kỹ thuật của tài sản và trang Agent.
+// m: hostname, os_name, os_version, ip_address; hw: cùng dạng cột asset.hardware.
+function machineInfo(m, hw) {
+  hw = hw || {};
   const row = (label, html) => html ? `<dt>${label}</dt><dd>${html}</dd>` : "";
   const list = items => items.length ? `<ul>${items.map(i => `<li>${i}</li>`).join("")}</ul>` : "";
   const gb = mb => `${Math.round(mb / 102.4) / 10} GB`;
@@ -582,6 +577,56 @@ function inventoryPanel(a, inv) {
   const nics = (hw.nics || []).map(n =>
     `${esc(n.name || "Card mạng")} <span class="mono muted">${esc(n.mac || "")}</span>${n.ipv4?.length ? ` · <span class="mono">${esc(n.ipv4.join(", "))}</span>` : ""}`);
   const reported = [hw.manufacturer, hw.model].filter(Boolean).join(" ");
+  return `
+      <dl class="info">
+        ${row("Tên máy", m.hostname ? `<span class="mono">${esc(m.hostname)}</span>` : "")}
+        ${row("Hệ điều hành", esc([m.os_name, m.os_version].filter(Boolean).join(" ")))}
+        ${row("CPU", esc(cpu.join(" · ")))}
+        ${row("RAM", hw.memory_mb ? gb(hw.memory_mb) : "")}
+        ${row("Ổ đĩa", list(disks))}
+        ${row("Card mạng", list(nics))}
+        ${row("Địa chỉ IP", m.ip_address ? `<span class="mono">${esc(m.ip_address)}</span>` : "")}
+        ${row("BIOS", esc(hw.bios_version || ""))}
+        ${row("Máy tự báo", esc(reported) + (hw.serial_number ? `${reported ? " · " : ""}<span class="mono">S/N ${esc(hw.serial_number)}</span>` : ""))}
+      </dl>`;
+}
+
+// Bảng phần mềm đã cài, có ô lọc theo tên. Chèn vào trang xong thì gọi bindSoftwareFilter.
+// collapsed: gói trong một mục thu gọn (hồ sơ kỹ thuật của tài sản đã dài sẵn).
+function softwareList(software, collapsed = false) {
+  if (!software.length) return `<p class="note-hint">Agent chưa báo phần mềm nào.</p>`;
+  const title = `Phần mềm đã cài (${software.length})`;
+  const body = `
+        <input type="search" class="sw-filter" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm">
+        <div class="table-scroll"><table>
+          <thead><tr><th>Tên</th><th>Phiên bản</th></tr></thead>
+          <tbody class="sw-rows">${software.map(s =>
+            `<tr><td>${esc(s.name)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")}</tbody>
+        </table></div>`;
+  return collapsed
+    ? `<details class="software"><summary>${title}</summary>${body}</details>`
+    : `<div class="software"><h3>${title}</h3>${body}</div>`;
+}
+
+function bindSoftwareFilter(root) {
+  root.querySelectorAll(".software").forEach(box => {
+    const input = box.querySelector(".sw-filter");
+    if (input) input.oninput = () => {
+      const q = input.value.trim().toLowerCase();
+      box.querySelectorAll(".sw-rows tr").forEach(tr => (tr.hidden = !!q && !tr.textContent.toLowerCase().includes(q)));
+    };
+  });
+}
+
+// Hồ sơ kỹ thuật do agent báo cáo (CPU, RAM, ổ đĩa, mạng, phần mềm).
+// inv = null: tài khoản không được xem (vai trò Nhân viên) nên không vẽ gì.
+function inventoryPanel(a, inv) {
+  if (!inv) return "";
+  if (!inv.last_seen) {
+    return `<section class="panel"><h2>Hồ sơ kỹ thuật</h2>
+      <p class="note-hint">Chưa có dữ liệu: chưa có agent nào báo cáo cho tài sản này.</p></section>`;
+  }
+  const hw = inv.hardware || {};
   const source = inv.agent
     ? `Agent trên máy ${esc(inv.agent.hostname || "số " + inv.agent.id)} báo cáo lúc ${esc(fmtDate(inv.last_seen))}${MATCHED_BY[inv.agent.matched_by] ? ` · ${MATCHED_BY[inv.agent.matched_by]}` : ""}`
     : `Báo cáo cuối lúc ${esc(fmtDate(inv.last_seen))}. Hiện không còn agent nào báo cáo cho tài sản này.`;
@@ -591,28 +636,9 @@ function inventoryPanel(a, inv) {
         <h2>Hồ sơ kỹ thuật</h2>
         <p class="note-hint">${source}</p>
       </div>
-      <dl class="info">
-        ${row("Tên máy", inv.hostname ? `<span class="mono">${esc(inv.hostname)}</span>` : "")}
-        ${row("Hệ điều hành", esc([inv.os_name, inv.os_version].filter(Boolean).join(" ")))}
-        ${row("CPU", esc(cpu.join(" · ")))}
-        ${row("RAM", hw.memory_mb ? gb(hw.memory_mb) : "")}
-        ${row("Ổ đĩa", list(disks))}
-        ${row("Card mạng", list(nics))}
-        ${row("Địa chỉ IP", inv.ip_address ? `<span class="mono">${esc(inv.ip_address)}</span>` : "")}
-        ${row("BIOS", esc(hw.bios_version || ""))}
-        ${row("Máy tự báo", esc(reported) + (hw.serial_number ? `${reported ? " · " : ""}<span class="mono">S/N ${esc(hw.serial_number)}</span>` : ""))}
-      </dl>
+      ${machineInfo(inv, hw)}
       ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể agent đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
-      ${inv.software.length ? `
-      <details class="software">
-        <summary>Phần mềm đã cài (${inv.software.length})</summary>
-        <input type="search" id="sw-filter" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm">
-        <div class="table-scroll"><table>
-          <thead><tr><th>Tên</th><th>Phiên bản</th></tr></thead>
-          <tbody id="sw-rows">${inv.software.map(s =>
-            `<tr><td>${esc(s.name)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")}</tbody>
-        </table></div>
-      </details>` : `<p class="note-hint">Agent chưa báo phần mềm nào.</p>`}
+      ${softwareList(inv.software, true)}
     </section>`;
 }
 
@@ -681,11 +707,7 @@ async function viewAssetDetail(id) {
     </div>`;
 
   $app.querySelector("#print").onclick = () => window.print();
-  const swFilter = $app.querySelector("#sw-filter");
-  if (swFilter) swFilter.oninput = () => {
-    const q = swFilter.value.trim().toLowerCase();
-    $app.querySelectorAll("#sw-rows tr").forEach(tr => (tr.hidden = !!q && !tr.textContent.toLowerCase().includes(q)));
-  };
+  bindSoftwareFilter($app);
   $app.querySelectorAll("form[data-action]").forEach(form => {
     form.onsubmit = async e => {
       e.preventDefault();
@@ -1179,6 +1201,24 @@ async function viewUsers() {
 }
 
 // ===================== Agent (Module 1: quét qua agent) =====================
+// Báo cáo gần nhất của một agent, hiện ở dòng mở rộng ngay dưới máy đó trên trang Agent.
+function agentDetail(d) {
+  if (!d.hardware) return `<p class="note-hint">Máy này chưa gửi báo cáo nào.</p>`;
+  const where = d.asset
+    ? `Cấu hình và phần mềm dưới đây cũng nằm trong hồ sơ kỹ thuật của tài sản <a class="tape" href="#/assets/${d.asset.id}">${esc(d.asset.asset_tag)}</a>.`
+    : d.status === "active"
+      ? "Máy chưa gắn với tài sản nào. Khi được gắn hoặc được tạo thành tài sản, cấu hình và phần mềm này được chép sang hồ sơ kỹ thuật của tài sản."
+      : "Agent đã bị thu hồi, đây là báo cáo cuối của nó.";
+  return `
+    <div class="agent-detail-body">
+      <div>
+        <p class="note-hint">Báo cáo lúc ${esc(fmtDate(d.last_seen))}. ${where}</p>
+        ${machineInfo(d, d.hardware)}
+      </div>
+      ${softwareList(d.software)}
+    </div>`;
+}
+
 // newCode: mã kết nạp vừa tạo. Server chỉ trả mã thật đúng một lần nên chỉ hiện ở lần vẽ này.
 async function viewAgents(newCode = null) {
   const canManage = can("agent.manage"), canLink = can("agent.link"), canCreate = can("asset.write");
@@ -1192,6 +1232,11 @@ async function viewAgents(newCode = null) {
     <div class="cell-name mono">${esc(g.hostname || `Agent số ${g.id}`)}</div>
     <div class="cell-sub">${esc([[g.manufacturer, g.model].filter(Boolean).join(" "), g.os_name || PLATFORMS[g.platform] || g.platform].filter(Boolean).join(" · "))}</div>`;
   const seen = g => g.last_seen ? esc(fmtDate(g.last_seen)) : "Chưa báo cáo";
+  // Nút mở dòng chi tiết (cấu hình và phần mềm). Agent chưa báo cáo lần nào thì chưa có gì để xem.
+  const sw = g => g.last_seen
+    ? `<button class="btn btn-sm btn-ghost" data-detail="${g.id}" aria-expanded="false">${
+        g.software_count == null ? "Xem chi tiết" : `${g.software_count} phần mềm`}</button>`
+    : `<span class="muted">Chưa có</span>`;
   const btn = (act, g, label, primary) =>
     `<button class="btn btn-sm ${primary ? "btn-primary" : ""}" data-act="${act}" data-id="${g.id}">${label}</button>`;
   const installSteps = code => `<pre class="codebox"><span class="c"># Linux, macOS (cần Python 3.8 trở lên; chạy bằng sudo để đọc được serial của máy)</span>
@@ -1211,14 +1256,15 @@ python itam_agent.py run</pre>`;
 
     <section class="panel table-panel">
       <div class="toolbar"><h2>Máy chờ xác nhận (${pending.length})</h2></div>
-      <div class="table-scroll"><table>
-        <thead><tr><th>Máy</th><th>Serial</th><th>Địa chỉ IP</th><th>Báo cáo gần nhất</th><th>Vì sao chưa gắn</th><th></th></tr></thead>
+      <div class="table-scroll has-detail"><table>
+        <thead><tr><th>Máy</th><th>Serial</th><th>Địa chỉ IP</th><th>Phần mềm</th><th>Báo cáo gần nhất</th><th>Vì sao chưa gắn</th><th></th></tr></thead>
         <tbody>
           ${pending.map(g => `
             <tr>
               <td class="wrap">${machine(g)}</td>
               <td class="mono muted">${g.serial_number ? esc(g.serial_number) : "Không đọc được"}</td>
               <td class="mono muted">${esc(g.ip_address || g.remote_ip || "")}</td>
+              <td>${sw(g)}</td>
               <td class="mono muted">${seen(g)}</td>
               <td class="reason">${esc(g.pending_reason || "")}</td>
               <td><div class="row-actions">
@@ -1226,15 +1272,15 @@ python itam_agent.py run</pre>`;
                 ${canLink ? btn("link", g, "Gắn vào tài sản có sẵn") : ""}
                 ${canManage ? btn("revoke", g, "Thu hồi") : ""}
               </div></td>
-            </tr>`).join("") || emptyRow(6, "Không có máy nào đang chờ. Máy do agent báo cáo mà chưa khớp được với tài sản nào sẽ hiện ở đây.")}
+            </tr>`).join("") || emptyRow(7, "Không có máy nào đang chờ. Máy do agent báo cáo mà chưa khớp được với tài sản nào sẽ hiện ở đây.")}
         </tbody>
       </table></div>
     </section>
 
     <section class="panel table-panel">
       <div class="toolbar"><h2>Agent đang báo cáo cho tài sản (${linked.length})</h2></div>
-      <div class="table-scroll"><table>
-        <thead><tr><th>Máy</th><th>Tài sản</th><th>Gắn nhờ</th><th>Địa chỉ IP</th><th>Bản agent</th><th>Báo cáo gần nhất</th><th></th></tr></thead>
+      <div class="table-scroll has-detail"><table>
+        <thead><tr><th>Máy</th><th>Tài sản</th><th>Gắn nhờ</th><th>Địa chỉ IP</th><th>Phần mềm</th><th>Bản agent</th><th>Báo cáo gần nhất</th><th></th></tr></thead>
         <tbody>
           ${linked.map(g => `
             <tr>
@@ -1242,13 +1288,14 @@ python itam_agent.py run</pre>`;
               <td><a class="tape" href="#/assets/${g.asset.id}">${esc(g.asset.asset_tag)}</a></td>
               <td class="muted">${esc(MATCHED_BY[g.matched_by] || "")}</td>
               <td class="mono muted">${esc(g.ip_address || g.remote_ip || "")}</td>
+              <td>${sw(g)}</td>
               <td class="mono muted">${esc(g.agent_version || "")}</td>
               <td class="mono muted">${seen(g)}</td>
               <td><div class="row-actions">
                 ${canLink ? btn("unlink", g, "Bỏ gắn") : ""}
                 ${canManage ? btn("revoke", g, "Thu hồi") : ""}
               </div></td>
-            </tr>`).join("") || emptyRow(7, "Chưa có agent nào gắn với tài sản.")}
+            </tr>`).join("") || emptyRow(8, "Chưa có agent nào gắn với tài sản.")}
         </tbody>
       </table></div>
     </section>
@@ -1298,14 +1345,15 @@ python itam_agent.py run</pre>`;
     ${revoked.length ? `
     <section class="panel table-panel">
       <div class="toolbar"><h2>Agent đã thu hồi (${revoked.length})</h2></div>
-      <div class="table-scroll"><table>
-        <thead><tr><th>Máy</th><th>Ngày kết nạp</th><th>Báo cáo cuối</th><th></th></tr></thead>
+      <div class="table-scroll has-detail"><table>
+        <thead><tr><th>Máy</th><th>Ngày kết nạp</th><th>Báo cáo cuối</th><th>Phần mềm</th><th></th></tr></thead>
         <tbody>
           ${revoked.map(g => `
             <tr>
               <td class="wrap">${machine(g)}</td>
               <td class="mono muted">${esc(fmtDate(g.enrolled_at))}</td>
               <td class="mono muted">${seen(g)}</td>
+              <td>${sw(g)}</td>
               <td class="right">${canManage ? btn("delete", g, "Xóa khỏi danh sách") : ""}</td>
             </tr>`).join("")}
         </tbody>
@@ -1328,6 +1376,33 @@ python itam_agent.py run</pre>`;
       }
     };
   }
+
+  // Mở / đóng dòng chi tiết ngay dưới máy. Mỗi lần mở đều tải lại để thấy báo cáo mới nhất.
+  $app.querySelectorAll("[data-detail]").forEach(el => (el.onclick = async () => {
+    const tr = el.closest("tr");
+    const open = tr.nextElementSibling?.classList.contains("agent-detail") ? tr.nextElementSibling : null;
+    if (open) {
+      open.remove();
+      el.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const row = document.createElement("tr");
+    row.className = "agent-detail";
+    row.innerHTML = `<td colspan="${tr.children.length}" class="wrap"><p class="note-hint">Đang tải…</p></td>`;
+    tr.after(row);
+    el.setAttribute("aria-expanded", "true");
+    try {
+      const d = await api(`/agents/${el.dataset.detail}`);
+      if (!row.isConnected) return;  // người dùng đã đóng hoặc trang đã vẽ lại trong lúc chờ
+      row.firstElementChild.innerHTML = agentDetail(d);
+      bindSoftwareFilter(row);
+    } catch (err) {
+      if (!row.isConnected) return;  // dòng đã bị đóng: lỗi của lần tải này không còn liên quan
+      row.remove();
+      el.setAttribute("aria-expanded", "false");
+      showError(err);
+    }
+  }));
 
   $app.querySelectorAll("[data-act]").forEach(el => (el.onclick = async () => {
     const act = el.dataset.act, id = Number(el.dataset.id);

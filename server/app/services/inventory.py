@@ -119,6 +119,25 @@ def find_match(db: Session, agent: Agent) -> tuple[Asset | None, str | None, str
     return None, None, "Không khớp tài sản nào đã có."
 
 
+def hardware_of(report: dict | None) -> dict:
+    """Phần cấu hình của một báo cáo, đúng dạng cột asset.hardware."""
+    report = report or {}
+    return {k: report.get(k) for k in _HARDWARE_KEYS}
+
+
+def unique_software(software: list[dict]) -> list[dict]:
+    """Bỏ các dòng lặp (cùng tên và phiên bản, không phân biệt hoa thường) trong danh sách phần
+    mềm agent gửi lên, giữ thứ tự và cách viết của lần xuất hiện đầu. Cùng cách so với
+    _sync_software, nên số phần mềm của agent khớp với số dòng của tài sản đã gắn."""
+    seen, out = set(), []
+    for item in software:
+        k = (item["name"].casefold(), (item.get("version") or "").casefold())
+        if k not in seen:
+            seen.add(k)
+            out.append(item)
+    return out
+
+
 def _sync_software(db: Session, asset: Asset, software: list[dict]) -> None:
     """Đưa bảng asset_software về đúng danh sách vừa báo: chỉ thêm dòng mới và xóa dòng không
     còn, để một báo cáo không đổi gì thì không ghi gì."""
@@ -151,7 +170,7 @@ def apply_report(db: Session, asset: Asset, agent: Agent) -> None:
         return
     for column in _COLUMNS:
         setattr(asset, column, report.get(column))
-    asset.hardware = {k: report.get(k) for k in _HARDWARE_KEYS}
+    asset.hardware = hardware_of(report)
     seen = agent.last_seen or now()
     asset.first_seen = asset.first_seen or seen
     asset.last_seen = seen

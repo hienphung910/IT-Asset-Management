@@ -397,6 +397,7 @@ class AgentOut(OutModel):
     os_name: str | None
     ip_address: str | None
     mac_address: str | None
+    software_count: int | None  # trống với báo cáo gửi trước khi có trường này
 
 
 class AgentBrief(OutModel):
@@ -410,6 +411,15 @@ class AgentBrief(OutModel):
 class SoftwareOut(OutModel):
     name: str
     version: str
+
+
+class AgentDetailOut(AgentOut):
+    """Một agent kèm báo cáo gần nhất của nó, cho trang Agent. hardware cùng dạng với
+    asset.hardware; trống khi agent chưa gửi báo cáo nào."""
+    bios_uuid: str | None
+    os_version: str | None
+    hardware: dict | None
+    software: list[SoftwareOut]
 
 
 class InventoryOut(OutModel):
