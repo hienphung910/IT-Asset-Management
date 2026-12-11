@@ -27,6 +27,8 @@ from ..services.auth import hash_token, require_perm
 from .assets import add_asset
 
 AGENT_SCRIPT = config.SERVER_DIR / "agent" / "itam_agent.py"
+# Bản đóng gói cho Windows, tạo bằng "python agent/build.py". Không nằm trong git.
+AGENT_WINDOWS_EXE = config.SERVER_DIR / "agent" / "dist" / "itam-agent.exe"
 
 
 # =====================================================================================
@@ -61,6 +63,18 @@ def download_script():
     if not AGENT_SCRIPT.is_file():
         raise HTTPException(404, "Máy chủ này không có tệp agent.")
     return FileResponse(AGENT_SCRIPT, media_type="text/x-python", filename=AGENT_SCRIPT.name)
+
+
+@machine_router.api_route("/download/windows", methods=["GET", "HEAD"], include_in_schema=False)
+def download_windows():
+    """Bộ cài itam-agent.exe cho Windows: cài agent thành dịch vụ chạy ngầm. Công khai như /script:
+    trong tệp không có bí mật nào, mã kết nạp nhập lúc cài. Trang Agent gọi HEAD để biết máy chủ
+    đã có bộ cài hay chưa."""
+    if not AGENT_WINDOWS_EXE.is_file():
+        raise HTTPException(404, "Máy chủ chưa có bộ cài itam-agent.exe. Người quản trị máy chủ tạo nó "
+                                 "bằng lệnh python agent/build.py (chạy trong thư mục server, trên Windows).")
+    return FileResponse(AGENT_WINDOWS_EXE, media_type="application/vnd.microsoft.portable-executable",
+                        filename=AGENT_WINDOWS_EXE.name)
 
 
 @machine_router.post("/enroll", status_code=201)

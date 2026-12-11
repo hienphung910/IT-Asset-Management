@@ -15,3 +15,7 @@ __pycache__/
 TaiLieuYeuCauHeThong.md
 KhungHeThong.md
 CLAUDE.md
+
+# Agent đóng gói: sinh lại bằng python agent/build.py
+server/agent/build/
+server/agent/dist/

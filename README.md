@@ -27,6 +27,7 @@
 ### Quét máy qua agent
 
 - Agent trên máy trạm gửi định kỳ CPU, RAM, ổ đĩa, card mạng, hệ điều hành và phần mềm đã cài.
+- Trên Windows, agent là một tệp `itam-agent.exe` không cần Python. Nó tự cài thành dịch vụ chạy ngầm và tự chạy mỗi khi bật máy.
 - Server khớp máy với tài sản theo serial, BIOS UUID, MAC rồi tên máy. Máy không khớp chờ xác nhận ở trang Agent.
 
 ### Giao diện
@@ -122,11 +123,39 @@ Cách duyệt xem `mockup/README.md`. Các màn này cũng có trong ứng dụn
 
 ## Agent quét máy
 
-Agent là tệp `server/agent/itam_agent.py`, chạy bằng Python 3.8+. Máy trạm tải nó từ server ở `/api/agent/script`.
+Agent chạy trên máy trạm, gửi định kỳ cấu hình máy và phần mềm đã cài về server. Có hai bản:
+
+| Bản | Dùng cho | Cách chạy |
+|---|---|---|
+| `itam-agent.exe` | Windows, không cần Python | Tự cài thành dịch vụ "ITAM Agent": chạy ngầm, tự chạy mỗi khi bật máy |
+| `server/agent/itam_agent.py` | Linux, macOS (Python 3.8+) | Chạy bằng lệnh. Muốn tự chạy khi bật máy thì đặt bằng systemd, cron hoặc launchd |
+
+### Tạo bộ cài cho Windows
+
+`itam-agent.exe` không nằm trong git. Tạo nó một lần trên một máy Windows có Python 3.9+. Lần đầu cần mạng để tải PyInstaller và pywin32 vào môi trường riêng `server/agent/build/venv`.
+
+```powershell
+cd server
+python agent\build.py
+```
+
+Kết quả nằm ở `server/agent/dist/itam-agent.exe`. Server phát tệp này ở `/api/agent/download/windows`, và trang Agent hiện nút tải khi tệp đã có. Sửa `itam_agent.py` thì chạy lại lệnh trên.
+
+### Cài agent
 
 1. Đăng nhập bằng Quản trị hệ thống hoặc Quản trị hạ tầng, vào trang Agent, bấm "Tạo mã kết nạp". Mã chỉ hiện một lần, kèm các lệnh dưới đây đã điền sẵn.
 
 2. Trên máy cần quản lý, thay `ĐỊA_CHỈ_SERVER` và `MÃ_KẾT_NẠP` bằng giá trị thật (không thêm dấu ngoặc nhọn) rồi chạy.
+
+   Windows, PowerShell quyền Administrator:
+
+   ```powershell
+   cd $env:TEMP
+   curl.exe -fsSLo itam-agent.exe http://ĐỊA_CHỈ_SERVER:8000/api/agent/download/windows
+   .\itam-agent.exe install --server http://ĐỊA_CHỈ_SERVER:8000 --code MÃ_KẾT_NẠP
+   ```
+
+   `cd $env:TEMP` để tệp tải về không nằm trong `C:\Windows\System32`, thư mục mặc định của PowerShell quyền Administrator. Thay cho các lệnh trên, có thể tải `itam-agent.exe` bằng nút trên trang Agent rồi bấm đúp, đồng ý cho chạy bằng quyền Administrator, nhập địa chỉ server và mã kết nạp.
 
    Linux và macOS:
 
@@ -136,24 +165,41 @@ Agent là tệp `server/agent/itam_agent.py`, chạy bằng Python 3.8+. Máy tr
    sudo python3 itam_agent.py run
    ```
 
-   Windows, PowerShell quyền Administrator:
-
-   ```powershell
-   Invoke-WebRequest http://ĐỊA_CHỈ_SERVER:8000/api/agent/script -OutFile itam_agent.py
-   python itam_agent.py enroll --server http://ĐỊA_CHỈ_SERVER:8000 --code MÃ_KẾT_NẠP
-   python itam_agent.py run
-   ```
-
 3. Quay lại trang Agent. Máy trùng serial với một tài sản thì tự gắn. Máy còn lại nằm ở "Máy chờ xác nhận": bấm "Tạo tài sản" hoặc "Gắn vào tài sản có sẵn". Cấu hình và phần mềm hiện ở khối "Hồ sơ kỹ thuật" của tài sản.
+
+### Agent trên Windows
+
+Lệnh `install` kết nạp máy, chép chương trình vào `C:\Program Files\ITAM Agent\` rồi tạo dịch vụ `ITAMAgent` (tên hiện trong services.msc: "ITAM Agent"). Dịch vụ:
+
+- chạy bằng tài khoản SYSTEM, không có cửa sổ;
+- tự khởi động khi bật máy, trễ khoảng 2 phút để mạng kịp sẵn sàng;
+- bị lỗi thì Windows chạy lại sau 1 phút;
+- ghi nhật ký vào `C:\ProgramData\ITAM-Agent\agent.log`, tối đa 4 tệp 1 MB.
+
+Cấu hình (có khóa của agent) và nhật ký nằm ở `C:\ProgramData\ITAM-Agent\`. Chỉ SYSTEM và nhóm Administrators đọc được thư mục này: `install` tạo nó với quyền đã khóa sẵn rồi mới ghi khóa vào. Người dùng thường tạo được thư mục con trong ProgramData, nên nếu thư mục này đã có mà không do `install` tạo, `install` không dùng cấu hình trong đó mà chuyển nó sang `ITAM-Agent.khong-dung-<thời điểm>` rồi kết nạp lại từ đầu.
+
+Các lệnh, chạy trong PowerShell quyền Administrator. Lệnh có `.\` chạy bản exe trong thư mục hiện tại (bản vừa tải). Bản đã cài nằm ở `C:\Program Files\ITAM Agent\itam-agent.exe`; gọi nó trong PowerShell phải có `&` phía trước, như dòng đầu.
+
+| Lệnh | Tác dụng |
+|---|---|
+| `& "C:\Program Files\ITAM Agent\itam-agent.exe" status` | Trạng thái dịch vụ, server, số agent và 15 dòng nhật ký gần nhất |
+| `.\itam-agent.exe install` | Cài lại hoặc nâng cấp lên bản exe mới. Agent cũ còn hiệu lực thì giữ nguyên, không cần mã. Agent cũ đã bị thu hồi thì cần `--server` và `--code` để kết nạp lại |
+| `.\itam-agent.exe uninstall` | Gỡ dịch vụ và chương trình, giữ cấu hình để cài lại không phải kết nạp lại |
+| `.\itam-agent.exe uninstall --purge` | Gỡ cả cấu hình và nhật ký |
+| `.\itam-agent.exe show` | In dữ liệu agent sẽ gửi |
 
 Lưu ý:
 
-- `run` gửi báo cáo theo chu kỳ của server (mặc định 6 giờ, đổi bằng `AGENT_REPORT_INTERVAL_MINUTES` trong `.env`). `run --once` gửi một lần rồi thoát, hợp với cron hoặc Task Scheduler.
-- Agent chưa tự cài thành dịch vụ. Muốn chạy lại sau khi khởi động máy thì đặt bằng systemd, cron hoặc Task Scheduler.
-- `python itam_agent.py show` in dữ liệu agent sẽ gửi: cấu hình máy, tên và phiên bản phần mềm.
-- Khóa của agent lưu ở `/etc/itam-agent/config.json` (chạy bằng root) hoặc `%ProgramData%\ITAM-Agent\config.json` (Windows), đổi bằng `--config`. Thu hồi agent ở trang Agent thì khóa hết hiệu lực ngay.
-- Chạy thật nên dùng HTTPS. Server dùng chứng chỉ tự ký thì thêm `--ca-file` kèm đường dẫn tệp CA khi kết nạp.
-- Agent mới chạy thật trên Linux. Phần Windows và macOS chưa thử trên máy thật.
+- Agent gửi báo cáo theo chu kỳ của server (mặc định 6 giờ, đổi bằng `AGENT_REPORT_INTERVAL_MINUTES` trong `.env`). Trên Linux và macOS, `run --once` gửi một lần rồi thoát, hợp với cron.
+- Thu hồi agent ở trang Agent thì khóa của nó hết hiệu lực ngay và dịch vụ Windows tự dừng. Muốn dùng lại máy đó: chạy lại `install` với `--server` và một mã kết nạp mới, hoặc bấm đúp exe rồi nhập mã. Muốn đổi sang server khác: `uninstall --purge` rồi `install`.
+- Gỡ bằng chính bản trong Program Files thì tệp exe đang chạy chỉ bị xóa khi khởi động lại máy. Cài lại trước lúc đó vẫn được.
+- Trên Windows, kết nạp bằng `install`. Lệnh `enroll` không ghi vào `C:\ProgramData\ITAM-Agent`, chỉ dùng kèm `--config` khi chạy thử.
+- `itam-agent.exe show` hoặc `python itam_agent.py show` in dữ liệu agent sẽ gửi: cấu hình máy, tên và phiên bản phần mềm.
+- Trên Linux, khóa của agent lưu ở `/etc/itam-agent/config.json` (chạy bằng root), đổi bằng `--config`.
+- Phần mềm cài riêng cho một người dùng Windows chỉ được báo khi người đó đang đăng nhập.
+- `itam-agent.exe` chưa được ký số, nên SmartScreen hoặc phần mềm diệt virus có thể cảnh báo khi tải và chạy lần đầu. Triển khai thật nên ký số bộ cài.
+- Chạy thật nên dùng HTTPS. Server dùng chứng chỉ tự ký thì thêm `--ca-file` kèm đường dẫn tệp CA khi kết nạp hoặc cài.
+- Agent đã chạy thật trên Linux. Trên Windows 11, phần thu thập và gửi báo cáo của `itam-agent.exe` (`show`, `enroll`, `run`) đã chạy thật; phần dịch vụ (`install`, `uninstall`, tự chạy khi bật máy) mới được thử từng phần khi không có quyền Administrator, chưa cài thật lần nào. macOS chưa thử trên máy thật.
 
 ## Nâng cấp từ bản cũ
 
@@ -173,7 +219,7 @@ Vai trò `staff` cũ nay là Kiểm toán (`auditor`), quyền giữ nguyên.
 ```
 server/
   app/                 API, bảng dữ liệu, quy tắc cấp phát và thu hồi
-  agent/               agent chạy trên máy trạm
+  agent/               agent chạy trên máy trạm và script đóng gói itam-agent.exe (build.py)
   static/              giao diện web
     index.html         nạp các tệp dưới đây theo thứ tự
     style.css          bảng màu, khung trang, thành phần dùng chung
