@@ -135,7 +135,7 @@
     padding-top: 10px; padding-bottom: 10px;
   }
   td { white-space: nowrap; }
-  td.wrap { white-space: normal; }
+  td.wrap, th.wrap { white-space: normal; }
   tbody tr:last-child td { border-bottom: none; }
   tr.clickable { cursor: pointer; }
   tr.clickable:hover td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
@@ -289,6 +289,12 @@
   .codebox .c { color: var(--muted); }
   .secret { display: flex; flex-direction: column; gap: 12px; padding: 16px; margin-top: 16px; border: 1px dashed var(--line-strong); border-radius: var(--r-ctl); }
   .secret-code { font: 600 15px/1.4 var(--font-mono); word-break: break-all; user-select: all; }
+  .secret-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  /* Mã kết nạp trong bảng: bấm một lần là chọn cả mã, phòng khi trình duyệt không cho sao chép.
+     Thiếu chỗ thì mã xuống hàng thay cho đẩy cột nút ra ngoài khung. */
+  .enroll-code { display: block; min-width: 19ch; font: 500 12.5px/1.5 var(--font-mono); word-break: break-all; user-select: all; }
+  .muted + .cell-sub { max-width: 260px; }
+  td.code-name { min-width: 120px; }
   .install summary { cursor: pointer; font-weight: 500; }
   .install[open] summary { margin-bottom: 12px; }
   .panel-gap { display: flex; flex-direction: column; gap: 16px; }
@@ -308,6 +314,33 @@
   .agent-detail-body { position: sticky; left: 20px; width: calc(100cqw - 40px); display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.3fr); gap: 24px; align-items: start; }
   .agent-detail-body .note-hint { margin: 0 0 12px; }
   .agent-detail-body .software .table-scroll { background: var(--surface); }
+
+  /* Hộp chọn tài sản để gắn máy (linkDialog). Dùng <dialog> gốc của trình duyệt đặt trong #app,
+     nên nhận các luật của màn thật (.tape, .led, ô nhập); đầu, thân, chân hộp lấy .modal-* của style.css. */
+  dialog.pick-dialog {
+    width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 40px); padding: 0;
+    color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line-strong); border-radius: var(--r-panel);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+  }
+  dialog.pick-dialog::backdrop { background: var(--overlay, rgba(0, 0, 0, .45)); }
+  .pick-dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 42px); }
+  .pick-dialog .modal-body { min-height: 0; overflow: hidden; }
+  .pick-dialog .search { flex: none; min-width: 0; }
+  .pick-list { flex: 0 1 auto; min-height: 0; max-height: min(420px, 50vh); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-ctl); }
+  .pick-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; cursor: pointer; border-top: 1px solid var(--line); }
+  .pick-row:first-child { border-top: 0; }
+  .pick-row:hover { background: var(--surface-2); }
+  .pick-row[aria-selected="true"] { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--ink); }
+  .pick-row[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
+  .pick-row[aria-disabled="true"]:hover { background: none; }
+  .pick-main .cell-name { min-width: 0; }
+  .pick-side { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+  .pick-status { font-size: 13px; }
+  @media (max-width: 560px) {
+    .pick-row { grid-template-columns: auto minmax(0, 1fr); }
+    .pick-side { grid-column: 2; align-items: flex-start; text-align: left; }
+  }
 
   /* ===================== Màn hình nhỏ ===================== */
   @media (max-width: 1000px) {

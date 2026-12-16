@@ -122,6 +122,27 @@ function toast(message, isError = false) {
 // Lỗi "chưa đăng nhập" đã được xử lý bằng cách hiện màn đăng nhập, không cần báo thêm
 const showError = err => { if (!err.authRequired) toast(err.message, true); };
 
+// Chép chữ vào bộ nhớ tạm, trả về true nếu chép được. navigator.clipboard chỉ có trên https và
+// localhost; khi mở giao diện bằng IP LAN (lúc cài agent từ máy khác) phải dùng execCommand("copy").
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* thử cách bên dưới */ }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+
 // Lỗi kiểm tra dữ liệu từ server (tiếng Anh) → câu tiếng Việt dễ hiểu
 const FIELD_LABELS = {
   name: "Tên", asset_tag: "Mã tài sản", serial_number: "Serial", manufacturer: "Hãng sản xuất",
@@ -266,7 +287,7 @@ async function viewAssetList() {
     <section class="panel table-panel">
       <form id="filter" class="toolbar" role="search">
         <label class="search">${icon("search")}
-          <input name="q" id="asset-q" placeholder="Tìm theo mã, tên, serial hoặc người giữ" value="${esc(listState.q)}" aria-label="Tìm tài sản">
+          <input name="q" id="asset-q" placeholder="Tìm theo mã, tên, serial, hãng, model hoặc người giữ" value="${esc(listState.q)}" aria-label="Tìm tài sản">
         </label>
       </form>
       <div class="table-scroll"><table>
@@ -1220,8 +1241,9 @@ function agentDetail(d) {
     </div>`;
 }
 
-// newCode: mã kết nạp vừa tạo. Server chỉ trả mã thật đúng một lần nên chỉ hiện ở lần vẽ này.
-async function viewAgents(newCode = null) {
+// shownCode: mã kết nạp cần hiện kèm các lệnh cài đã điền sẵn mã (mã vừa tạo, hoặc mã bấm
+// "Lệnh cài" ở bảng Mã kết nạp). Không có thì các lệnh nằm trong mục thu gọn, chừa chỗ điền mã.
+async function viewAgents(shownCode = null) {
   const canManage = can("agent.manage"), canLink = can("agent.link"), canCreate = can("asset.write");
   // hasExe: máy chủ đã có bộ cài itam-agent.exe chưa (tạo bằng agent/build.py, không nằm trong git)
   const [agents, codes, hasExe] = await Promise.all([
@@ -1245,6 +1267,13 @@ async function viewAgents(newCode = null) {
     : `<span class="muted">Chưa có</span>`;
   const btn = (act, g, label, primary) =>
     `<button class="btn btn-sm ${primary ? "btn-primary" : ""}" data-act="${act}" data-id="${g.id}">${label}</button>`;
+  // Ô "Mã" của bảng Mã kết nạp: mã đầy đủ để sao chép. Mã đã thu hồi không dùng được nữa nên chỉ
+  // hiện vài ký tự đầu; mã tạo khi server chưa giữ mã nguyên văn (code trống) thì không xem lại được.
+  const codeCell = c => {
+    if (c.code && !c.revoked_at) return `<span class="enroll-code">${esc(c.code)}</span>`;
+    return `<span class="mono muted">${esc(c.hint)}…</span>${c.code || c.revoked_at ? "" : `
+      <div class="cell-sub">Không xem lại được mã này. Cần cài thêm máy thì tạo mã mới.</div>`}`;
+  };
   // Windows dùng bộ cài itam-agent.exe (cài thành dịch vụ chạy ngầm); Linux, macOS dùng tệp Python
   const installSteps = code => `
     ${hasExe
@@ -1320,12 +1349,15 @@ sudo python3 itam_agent.py run</pre>`;
         </label>
         <button class="btn btn-primary">Tạo mã kết nạp</button>
       </form>
-      ${newCode ? `
+      ${shownCode ? `
       <div class="secret" id="new-code">
-        <div>Mã kết nạp "${esc(newCode.name)}". <strong>Mã chỉ hiện một lần này</strong>, hãy chép lại trước khi rời trang:</div>
-        <div class="secret-code">${esc(newCode.code)}</div>
-        ${installSteps(newCode.code)}
-        <small class="field-hint">Một mã dùng được cho nhiều máy cho tới khi bị thu hồi. Trên Linux và macOS, lệnh run chạy mãi và tự gửi báo cáo theo chu kỳ; muốn gửi một lần rồi thoát thì thêm --once.</small>
+        <div>Mã kết nạp "${esc(shownCode.name)}" và các lệnh cài đã điền sẵn mã:</div>
+        <div class="secret-line">
+          <div class="secret-code">${esc(shownCode.code)}</div>
+          <button type="button" class="btn btn-sm" data-copy="${esc(shownCode.code)}">Sao chép mã</button>
+        </div>
+        ${installSteps(shownCode.code)}
+        <small class="field-hint">Một mã dùng được cho nhiều máy cho tới khi bị thu hồi; mã luôn xem lại được ở bảng Mã kết nạp bên dưới. Trên Linux và macOS, lệnh run chạy mãi và tự gửi báo cáo theo chu kỳ; muốn gửi một lần rồi thoát thì thêm --once.</small>
       </div>` : `
       <details class="install field-hint" style="margin-top:14px">
         <summary>Các lệnh cài agent</summary>
@@ -1336,17 +1368,23 @@ sudo python3 itam_agent.py run</pre>`;
     <section class="panel table-panel">
       <div class="toolbar"><h2>Mã kết nạp</h2></div>
       <div class="table-scroll"><table>
-        <thead><tr><th>Tên</th><th>Mã</th><th>Người tạo</th><th>Ngày tạo</th><th>Số agent đã kết nạp</th><th>Trạng thái</th><th></th></tr></thead>
+        <thead><tr><th>Tên</th><th>Mã</th><th>Người tạo</th><th>Ngày tạo</th><th class="wrap">Số agent đã kết nạp</th><th>Trạng thái</th><th></th></tr></thead>
         <tbody>
           ${codes.map(c => `
             <tr>
-              <td class="wrap">${esc(c.name)}</td>
-              <td class="mono muted">${esc(c.hint)}…</td>
+              <td class="wrap code-name">${esc(c.name)}</td>
+              <td class="wrap">${codeCell(c)}</td>
               <td>${esc(c.created_by.full_name)}</td>
-              <td class="mono muted">${esc(fmtDate(c.created_at))}</td>
+              <td class="wrap mono muted">${esc(fmtDate(c.created_at))}</td>
               <td class="mono">${c.agent_count}</td>
               <td>${c.revoked_at ? `<span class="led s-archived">Đã thu hồi</span>` : `<span class="led s-ready">Đang dùng được</span>`}</td>
-              <td class="right">${c.revoked_at ? "" : `<button class="btn btn-sm" data-act="revoke-code" data-id="${c.id}">Thu hồi</button>`}</td>
+              <td><div class="row-actions">
+                ${c.code && !c.revoked_at ? `<button type="button" class="btn btn-sm" data-copy="${esc(c.code)}">Sao chép mã</button>
+                <button type="button" class="btn btn-sm" data-install="${c.id}">Lệnh cài</button>` : ""}
+                ${c.agent_count === 0
+                  ? `<button class="btn btn-sm" data-act="delete-code" data-id="${c.id}">Xóa</button>`
+                  : c.revoked_at ? "" : `<button class="btn btn-sm" data-act="revoke-code" data-id="${c.id}">Thu hồi</button>`}
+              </div></td>
             </tr>`).join("") || emptyRow(7, "Chưa có mã kết nạp nào.")}
         </tbody>
       </table></div>
@@ -1386,6 +1424,21 @@ sudo python3 itam_agent.py run</pre>`;
       }
     };
   }
+
+  $app.querySelectorAll("[data-copy]").forEach(el => (el.onclick = async () => {
+    if (await copyText(el.dataset.copy)) toast("Đã sao chép mã kết nạp");
+    else toast("Không sao chép được. Hãy bôi đen mã rồi nhấn Ctrl+C.", true);
+  }));
+  // Hiện lại khung lệnh cài đã điền sẵn mã của dòng này
+  $app.querySelectorAll("[data-install]").forEach(el => (el.onclick = async () => {
+    const c = codes.find(x => x.id === Number(el.dataset.install));
+    try {
+      await viewAgents(c);
+      document.getElementById("new-code")?.scrollIntoView({ block: "center" });
+    } catch (err) {
+      showError(err);
+    }
+  }));
 
   // Mở / đóng dòng chi tiết ngay dưới máy. Mỗi lần mở đều tải lại để thấy báo cáo mới nhất.
   $app.querySelectorAll("[data-detail]").forEach(el => (el.onclick = async () => {
@@ -1427,11 +1480,10 @@ sudo python3 itam_agent.py run</pre>`;
         return;
       }
       if (act === "link") {
-        const tag = prompt(`Máy ${name} là tài sản nào? Nhập mã tài sản (ví dụ TS-000001):`);
-        if (!tag || !tag.trim()) return;
-        const done = await api(`/agents/${id}/link`, { method: "POST", body: { asset_tag: tag.trim() } });
-        toast(`Đã gắn máy ${name} vào tài sản ${done.asset.asset_tag}`);
-      } else if (act === "unlink") {
+        linkDialog(g, agents, reload);
+        return;
+      }
+      if (act === "unlink") {
         if (!confirm(`Bỏ gắn máy ${name} khỏi tài sản ${g.asset.asset_tag}? Hồ sơ kỹ thuật agent đã ghi cho tài sản này sẽ bị xóa; máy quay về danh sách chờ xác nhận.`)) return;
         await api(`/agents/${id}/unlink`, { method: "POST" });
         toast(`Đã bỏ gắn máy ${name}`);
@@ -1447,12 +1499,180 @@ sudo python3 itam_agent.py run</pre>`;
         if (!confirm(`Thu hồi mã kết nạp "${c.name}"? Không kết nạp thêm được máy nào bằng mã này. ${c.agent_count} agent đã kết nạp vẫn hoạt động bình thường.`)) return;
         await api(`/enrollment-codes/${id}/revoke`, { method: "POST" });
         toast(`Đã thu hồi mã kết nạp "${c.name}"`);
+      } else if (act === "delete-code") {
+        const c = codes.find(x => x.id === id);
+        if (!confirm(`Xóa mã kết nạp "${c.name}"? Mã này chưa kết nạp máy nào; xóa xong không kết nạp được bằng mã này nữa.`)) return;
+        await api(`/enrollment-codes/${id}`, { method: "DELETE" });
+        toast(`Đã xóa mã kết nạp "${c.name}"`);
       }
     } catch (err) {
       showError(err);
     }
     reload();
   }));
+}
+
+// Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn").
+// Mở ra là thấy các tài sản mới nhất; gõ vào ô tìm thì hỏi lại server (tìm theo mã, tên, serial,
+// người giữ, giống trang Tài sản). Tài sản đã gắn với agent khác vẫn hiện nhưng không chọn được,
+// để người dùng hiểu vì sao không thấy nó trong số chọn được. Gắn xong thì gọi done() để vẽ lại trang.
+const PICK_SIZE = 30;
+function linkDialog(g, agents, done) {
+  const name = g.hostname || `agent số ${g.id}`;
+  // Server chỉ cho mỗi tài sản một agent (Agent.asset_id unique); agent bị thu hồi thì đã nhả tài sản
+  const taken = new Map(agents.filter(x => x.asset && x.id !== g.id)
+    .map(x => [x.asset.id, x.hostname || `agent số ${x.id}`]));
+  const about = [[g.manufacturer, g.model].filter(Boolean).join(" "), g.os_name,
+    g.serial_number ? `S/N ${g.serial_number}` : ""].filter(Boolean).join(" · ");
+
+  const dlg = document.createElement("dialog");
+  dlg.className = "pick-dialog";
+  dlg.setAttribute("aria-labelledby", "pick-title");
+  dlg.innerHTML = `
+    <form novalidate>
+      <div class="modal-head"><h3 id="pick-title">Gắn máy vào tài sản có sẵn</h3></div>
+      <div class="modal-body">
+        <div>
+          <div class="cell-name mono">${esc(name)}</div>
+          ${about ? `<div class="cell-sub">${esc(about)}</div>` : ""}
+        </div>
+        <label class="search">${icon("search")}
+          <input name="q" placeholder="Tìm theo mã, tên, serial, hãng, model hoặc người giữ" autocomplete="off"
+                 aria-label="Tìm tài sản" aria-controls="pick-list" autofocus>
+        </label>
+        <div class="pick-list" id="pick-list" role="listbox" aria-label="Tài sản"></div>
+        <p class="pick-status note-hint" aria-live="polite">Đang tải…</p>
+        <p class="field-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" data-cancel>Hủy</button>
+        <button type="submit" class="btn btn-primary" disabled>Gắn vào tài sản</button>
+      </div>
+    </form>`;
+  $app.append(dlg);
+
+  const form = dlg.querySelector("form");
+  const input = form.elements.q;
+  const list = dlg.querySelector(".pick-list");
+  const status = dlg.querySelector(".pick-status");
+  const error = dlg.querySelector(".field-error");
+  const submit = form.querySelector("[type=submit]");
+  // stale: ô tìm vừa đổi mà danh sách chưa lọc lại. Lúc đó không cho gắn, để Enter ngay sau khi gõ
+  // (hoặc máy quét mã vạch tự gửi Enter) không gắn nhầm vào tài sản đang chọn từ danh sách cũ.
+  let items = [], selected = null, seq = 0, timer, stale = false;
+
+  const holderText = a => a.assigned_employee?.full_name || a.assigned_location?.name || "Chưa giao";
+  const choosable = () => [...list.querySelectorAll('[role=option]:not([aria-disabled="true"])')];
+
+  function select(id, scroll) {
+    selected = items.find(a => a.id === id && !taken.has(a.id)) || null;
+    list.querySelectorAll("[role=option]").forEach(el =>
+      el.setAttribute("aria-selected", String(Number(el.dataset.id) === selected?.id)));
+    submit.disabled = !selected || stale;
+    submit.textContent = selected ? `Gắn vào ${selected.asset_tag}` : "Gắn vào tài sản";
+    error.hidden = true;
+    if (selected) {
+      input.setAttribute("aria-activedescendant", `pick-${selected.id}`);
+      if (scroll) document.getElementById(`pick-${selected.id}`)?.scrollIntoView({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  async function load() {
+    const q = input.value.trim();
+    const mine = ++seq;
+    status.textContent = q ? "Đang tìm…" : "Đang tải…";
+    try {
+      const page = await api(`/assets?size=${PICK_SIZE}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+      if (mine !== seq || !dlg.isConnected) return;  // đã có lần gõ mới hơn, hoặc hộp đã đóng
+      stale = false;
+      items = page.items;
+      list.innerHTML = items.map(a => {
+        const by = taken.get(a.id);
+        const sub = [subline(a), a.serial_number ? `S/N ${a.serial_number}` : ""].filter(Boolean).join(" · ");
+        return `
+          <div class="pick-row" role="option" id="pick-${a.id}" data-id="${a.id}" aria-selected="false"
+               ${by ? 'aria-disabled="true"' : ""}>
+            <span class="tape">${esc(a.asset_tag)}</span>
+            <div class="pick-main">
+              <div class="cell-name">${esc(a.name)}</div>
+              ${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ""}
+            </div>
+            <div class="pick-side">
+              ${by ? `<div class="cell-sub">Đã gắn với máy ${esc(by)}</div>`
+                   : `${led(a.status)}<div class="cell-sub">${esc(holderText(a))}</div>`}
+            </div>
+          </div>`;
+      }).join("");
+      list.hidden = !items.length;
+      status.textContent = !page.total
+        ? (q ? `Không có tài sản nào khớp "${q}".` : "Chưa có tài sản nào.")
+        : page.total > items.length
+          ? `Đang hiện ${items.length} trên ${page.total} tài sản${q ? " khớp" : " mới nhất"}. Gõ thêm để thu hẹp.`
+          : `${page.total} tài sản${q ? " khớp" : ""}.`;
+      // Giữ lựa chọn cũ nếu vẫn còn trong kết quả; còn đúng một tài sản chọn được thì chọn luôn
+      const left = choosable();
+      const keep = selected && items.some(a => a.id === selected.id) ? selected.id : null;
+      select(keep ?? (q && left.length === 1 ? Number(left[0].dataset.id) : null), false);
+    } catch (err) {
+      if (mine !== seq || !dlg.isConnected) return;
+      if (err.authRequired) { dlg.close(); return; }
+      status.textContent = err.message;
+    }
+  }
+
+  input.oninput = () => {
+    stale = true;
+    submit.disabled = true;
+    seq++;  // bỏ kết quả của lần tìm đang chạy dở: nó ứng với chữ cũ
+    clearTimeout(timer);
+    timer = setTimeout(load, 250);
+  };
+  // Mũi tên lên/xuống trong ô tìm để đổi tài sản đang chọn, Enter để gắn
+  input.onkeydown = e => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const opts = choosable();
+    if (!opts.length) return;
+    const at = opts.findIndex(el => Number(el.dataset.id) === selected?.id);
+    const next = at < 0 ? (e.key === "ArrowDown" ? 0 : opts.length - 1)
+      : Math.min(opts.length - 1, Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1)));
+    select(Number(opts[next].dataset.id), true);
+  };
+  // Giữ focus ở ô tìm khi bấm vào danh sách (để gõ tiếp được), và bấm đúp không bôi đen chữ
+  list.onmousedown = e => e.preventDefault();
+  list.onclick = e => {
+    const row = e.target.closest("[role=option]");
+    if (row && row.getAttribute("aria-disabled") !== "true") select(Number(row.dataset.id), false);
+  };
+  list.ondblclick = e => {
+    const row = e.target.closest("[role=option]");
+    if (row && row.getAttribute("aria-disabled") !== "true") form.requestSubmit();
+  };
+
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (!selected || stale || submit.disabled) return;
+    submit.disabled = true;
+    try {
+      const res = await api(`/agents/${g.id}/link`, { method: "POST", body: { asset_tag: selected.asset_tag } });
+      dlg.close();
+      toast(`Đã gắn máy ${name} vào tài sản ${res.asset.asset_tag}`);
+      done();
+    } catch (err) {
+      if (err.authRequired) { dlg.close(); return; }
+      error.textContent = err.message;
+      error.hidden = false;
+      submit.disabled = false;
+    }
+  };
+  form.querySelector("[data-cancel]").onclick = () => dlg.close();
+  dlg.onclick = e => { if (e.target === dlg) dlg.close(); };  // bấm ra nền tối bên ngoài thì đóng
+  dlg.onclose = () => { clearTimeout(timer); dlg.remove(); };
+
+  dlg.showModal();
+  load();
 }
 
 // ===================== Đăng ký màn thật với khung trang =====================

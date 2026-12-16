@@ -363,15 +363,12 @@ class AgentLinkIn(InModel):
 class EnrollmentCodeOut(OutModel):
     id: int
     name: str
+    code: str | None  # mã đầy đủ; trống với mã tạo trước khi server giữ mã nguyên văn
     hint: str
     created_by: ActorOut
     created_at: datetime | None
     revoked_at: datetime | None
     agent_count: int = 0
-
-
-class EnrollmentCodeCreated(EnrollmentCodeOut):
-    code: str  # mã thật, chỉ trả về đúng một lần này
 
 
 class AssetRef(OutModel):

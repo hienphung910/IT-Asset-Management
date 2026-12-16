@@ -80,6 +80,20 @@ def legacy_holder_columns() -> list[str]:
     return [c for c in LEGACY_HOLDER_COLUMNS if c in names]
 
 
+def _add_enrollment_code_column() -> None:
+    """Thêm cột enrollment_code.code vào database tạo trước khi mã kết nạp được giữ nguyên văn.
+    create_all không thêm cột vào bảng đã có, mà Agent nạp kèm EnrollmentCode ở mọi truy vấn:
+    thiếu cột thì cả trang Agent lẫn báo cáo của agent đều lỗi. Cột cho phép trống, nên các mã
+    cũ vẫn kết nạp được (tra bằng mã băm), chỉ là không xem lại được."""
+    insp = inspect(engine)
+    if not insp.has_table("enrollment_code"):
+        return
+    if "code" in {c["name"] for c in insp.get_columns("enrollment_code")}:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE enrollment_code ADD COLUMN code VARCHAR(64) NULL"))
+
+
 def init_db() -> None:
     from . import models  # noqa: F401  (đăng ký các bảng vào Base.metadata)
 
@@ -93,6 +107,7 @@ def init_db() -> None:
             "server/, chạy một lần lệnh `python migrate_asset_assignment.py` (bằng python của .venv) "
             "để chuyển sang bảng asset_assignment, rồi chạy lại server."
         )
+    _add_enrollment_code_column()
     Base.metadata.create_all(engine)
 
     with SessionLocal() as db:

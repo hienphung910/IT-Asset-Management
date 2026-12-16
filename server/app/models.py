@@ -240,13 +240,18 @@ AGENT_REVOKED = "revoked"  # đã thu hồi, báo cáo bị từ chối
 
 class EnrollmentCode(Base):
     """Mã kết nạp: agent mới dùng mã này một lần để đăng ký với server và nhận token riêng.
-    Chỉ lưu mã băm; mã thật chỉ hiện một lần lúc tạo."""
+
+    Mã giữ nguyên văn để người quản lý agent sao chép lại khi cài thêm máy. Mã chỉ cho phép một
+    máy đăng ký và gửi báo cáo (máy lạ vào danh sách chờ xác nhận), và thu hồi được bất cứ lúc
+    nào. Token của agent thì khác: chỉ lưu mã băm."""
 
     __tablename__ = "enrollment_code"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(150))  # tên gợi nhớ, ví dụ "Đợt cài phòng Kế toán"
-    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)  # dùng để tra mã lúc kết nạp
+    # Mã đầy đủ. Trống ở các mã tạo trước khi có cột này (khi đó server chỉ lưu mã băm).
+    code: Mapped[str | None] = mapped_column(String(64))
     hint: Mapped[str] = mapped_column(String(12))   # vài ký tự đầu của mã, để nhận ra mã nào
     created_by_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=text("CURRENT_TIMESTAMP"))

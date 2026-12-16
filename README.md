@@ -11,7 +11,7 @@
 
 ### Tài sản
 
-- Thêm, sửa, tìm theo mã, tên, serial hoặc người giữ. Mã để trống thì tự sinh dạng `TS-000001`.
+- Thêm, sửa, tìm theo mã, tên, serial, hãng, model hoặc người giữ (gõ nhiều từ thì tài sản phải khớp đủ các từ, không cần liền nhau). Mã để trống thì tự sinh dạng `TS-000001`.
 - Cấp phát cho một nhân viên hoặc một vị trí, thu hồi khi trả. Ai đang giữ tài sản nào nằm ở bảng riêng `asset_assignment` (bảng "đang sử dụng"), không nằm trong bảng tài sản.
 - Năm trạng thái: Sẵn sàng cấp phát, Đang sử dụng, Đang sửa chữa, Hỏng / Chờ thanh lý, Đã thanh lý. Đã thanh lý là trạng thái cuối.
 - Mọi thay đổi được ghi nhật ký kèm tài khoản thao tác.
@@ -143,7 +143,7 @@ Kết quả nằm ở `server/agent/dist/itam-agent.exe`. Server phát tệp nà
 
 ### Cài agent
 
-1. Đăng nhập bằng Quản trị hệ thống hoặc Quản trị hạ tầng, vào trang Agent, bấm "Tạo mã kết nạp". Mã chỉ hiện một lần, kèm các lệnh dưới đây đã điền sẵn.
+1. Đăng nhập bằng Quản trị hệ thống hoặc Quản trị hạ tầng, vào trang Agent, bấm "Tạo mã kết nạp". Mã hiện kèm các lệnh dưới đây đã điền sẵn. Về sau vẫn xem lại được: bảng Mã kết nạp có nút "Sao chép mã" và "Lệnh cài" cho từng mã còn dùng được.
 
 2. Trên máy cần quản lý, thay `ĐỊA_CHỈ_SERVER` và `MÃ_KẾT_NẠP` bằng giá trị thật (không thêm dấu ngoặc nhọn) rồi chạy.
 

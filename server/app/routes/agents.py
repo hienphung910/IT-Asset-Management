@@ -19,8 +19,8 @@ from ..database import get_db
 from ..models import AGENT_ACTIVE, AGENT_REVOKED, Agent, Asset, EnrollmentCode, User
 from ..permissions import AGENT_LINK, AGENT_MANAGE, ASSET_WRITE, VIEW_ALL
 from ..schemas import (
-    AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn, EnrollmentCodeCreated,
-    EnrollmentCodeIn, EnrollmentCodeOut,
+    AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn, EnrollmentCodeIn,
+    EnrollmentCodeOut,
 )
 from ..services import custody, inventory
 from ..services.auth import hash_token, require_perm
@@ -166,14 +166,12 @@ def _machine_name(agent: Agent) -> str:
 
 # ---------- Mã kết nạp ----------
 
-def _code_out(code: EnrollmentCode, agent_count: int = 0, plain: str | None = None) -> dict:
-    out = {
-        "id": code.id, "name": code.name, "hint": code.hint, "created_by": code.created_by,
-        "created_at": code.created_at, "revoked_at": code.revoked_at, "agent_count": agent_count,
+def _code_out(code: EnrollmentCode, agent_count: int = 0) -> dict:
+    return {
+        "id": code.id, "name": code.name, "code": code.code, "hint": code.hint,
+        "created_by": code.created_by, "created_at": code.created_at, "revoked_at": code.revoked_at,
+        "agent_count": agent_count,
     }
-    if plain is not None:
-        out["code"] = plain
-    return out
 
 
 @router.get("/enrollment-codes", response_model=list[EnrollmentCodeOut], dependencies=[CAN_MANAGE])
@@ -185,17 +183,18 @@ def list_codes(db: Session = Depends(get_db)):
     return [_code_out(c, counts.get(c.id, 0)) for c in codes]
 
 
-@router.post("/enrollment-codes", response_model=EnrollmentCodeCreated, status_code=201)
+@router.post("/enrollment-codes", response_model=EnrollmentCodeOut, status_code=201)
 def create_code(data: EnrollmentCodeIn, db: Session = Depends(get_db),
                 actor: User = Depends(require_perm(AGENT_MANAGE))):
-    """Tạo mã kết nạp. Mã thật chỉ có trong câu trả lời này; database chỉ giữ mã băm."""
+    """Tạo mã kết nạp. Mã được giữ nguyên văn để người quản lý agent sao chép lại về sau;
+    lúc kết nạp server vẫn tra theo mã băm."""
     plain = "ITAM-" + secrets.token_urlsafe(24)
-    code = EnrollmentCode(name=data.name, code_hash=hash_token(plain), hint=plain[:9],
+    code = EnrollmentCode(name=data.name, code_hash=hash_token(plain), code=plain, hint=plain[:9],
                           created_by_id=actor.id)
     db.add(code)
     db.commit()
     db.refresh(code)
-    return _code_out(code, plain=plain)
+    return _code_out(code)
 
 
 @router.post("/enrollment-codes/{code_id}/revoke", response_model=EnrollmentCodeOut,
@@ -211,6 +210,27 @@ def revoke_code(code_id: int, db: Session = Depends(get_db)):
         db.commit()
     count = db.scalar(select(func.count()).select_from(Agent).where(Agent.enrollment_code_id == code.id))
     return _code_out(code, count)
+
+
+@router.delete("/enrollment-codes/{code_id}", status_code=204, dependencies=[CAN_MANAGE])
+def delete_code(code_id: int, db: Session = Depends(get_db)):
+    """Xóa một mã chưa kết nạp agent nào (còn dùng được hay đã thu hồi đều được). Mã đã kết nạp
+    agent thì giữ lại vì mỗi agent ghi nó kết nạp bằng mã nào (khóa ngoại); muốn xóa thì thu hồi
+    và xóa các agent đó khỏi danh sách trước."""
+    code = db.get(EnrollmentCode, code_id)
+    if code is None:
+        raise HTTPException(404, "Không tìm thấy mã kết nạp này.")
+    name = code.name
+    in_use = (f'Mã kết nạp "{name}" đã kết nạp agent nên không xóa được, chỉ thu hồi được. '
+              "Muốn xóa thì thu hồi và xóa các agent đó khỏi danh sách trước.")
+    if db.scalar(select(func.count()).select_from(Agent).where(Agent.enrollment_code_id == code.id)):
+        raise custody.BusinessError(in_use)
+    db.delete(code)
+    try:
+        db.commit()
+    except IntegrityError:  # một máy vừa kết nạp bằng mã này giữa lúc đếm và lúc xóa
+        db.rollback()
+        raise custody.BusinessError(in_use)
 
 
 # ---------- Agent ----------

@@ -132,21 +132,26 @@ def list_assets(
     db: Session = Depends(get_db),
     viewer: User = Depends(current_user),
 ):
-    # asset_assignment.asset_id là unique nên join này không nhân đôi dòng tài sản
+    # asset_assignment.asset_id là unique, các join còn lại là nhiều-một, nên không nhân đôi dòng tài sản
     stmt = _only_visible(
         select(Asset)
         .outerjoin(AssetAssignment, AssetAssignment.asset_id == Asset.id)
         .outerjoin(Employee, AssetAssignment.employee_id == Employee.id)
-        .outerjoin(AssetModel, Asset.model_id == AssetModel.id),
+        .outerjoin(AssetModel, Asset.model_id == AssetModel.id)
+        .outerjoin(Manufacturer, AssetModel.manufacturer_id == Manufacturer.id),
         viewer,
     )
-    if q and q.strip():
-        like = f"%{q.strip()}%"
+    # Tách từ khóa theo khoảng trắng; mỗi từ phải khớp ít nhất một trường, không cần liền nhau
+    # (gõ "dell 5420" vẫn ra Dell Latitude 5420). Giới hạn số từ để câu truy vấn không phình ra.
+    for word in (q or "").split()[:8]:
+        like = f"%{word}%"
         stmt = stmt.where(or_(
             Asset.asset_tag.like(like),
             Asset.name.like(like),
             Asset.serial_number.like(like),
             Employee.full_name.like(like),
+            Manufacturer.name.like(like),
+            AssetModel.name.like(like),
         ))
     if status:
         stmt = stmt.where(Asset.status == status)
