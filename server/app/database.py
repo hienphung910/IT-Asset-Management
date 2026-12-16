@@ -1,8 +1,8 @@
 """Kết nối database, tự tạo database + bảng khi khởi động."""
 import re
 
-from sqlalchemy import create_engine, select, text
-from sqlalchemy.engine import URL
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from . import config
@@ -32,7 +32,13 @@ else:
     _url = _mysql_url(config.DB_NAME)
     _connect_args = {}
 
-engine = create_engine(_url, pool_pre_ping=True, connect_args=_connect_args)
+# MySQL mặc định REPEATABLE READ: mọi lần đọc thường trong một transaction thấy bản chụp của lần đọc
+# đầu tiên (bước kiểm tra phiên đăng nhập). Cấp phát và thu hồi khóa dòng asset rồi mới đọc dòng
+# asset_assignment; cần READ COMMITTED để lần đọc đó thấy thay đổi người khác vừa commit, nếu không
+# thu hồi có thể bỏ sót người giữ. Khóa luôn dòng asset_assignment thì không được: khóa một dòng chưa
+# có sinh gap lock, hai người cấp phát hai tài sản khác nhau cùng lúc có thể deadlock.
+_isolation = {"isolation_level": "READ COMMITTED"} if make_url(_url).get_backend_name() == "mysql" else {}
+engine = create_engine(_url, pool_pre_ping=True, connect_args=_connect_args, **_isolation)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
@@ -60,12 +66,33 @@ def _ensure_mysql_database() -> None:
 
 DEFAULT_CATEGORIES = ["Laptop", "PC", "Màn hình", "Điện thoại", "Thiết bị mạng"]
 
+# Hai cột người giữ của bảng asset trước khi tách ra bảng asset_assignment
+LEGACY_HOLDER_COLUMNS = ("assigned_employee_id", "assigned_location_id")
+
+
+def legacy_holder_columns() -> list[str]:
+    """Các cột người giữ cũ còn trong bảng asset. Khác rỗng nghĩa là database tạo từ bản cũ và
+    chưa chạy migrate_asset_assignment.py."""
+    insp = inspect(engine)
+    if not insp.has_table("asset"):
+        return []
+    names = {c["name"] for c in insp.get_columns("asset")}
+    return [c for c in LEGACY_HOLDER_COLUMNS if c in names]
+
 
 def init_db() -> None:
     from . import models  # noqa: F401  (đăng ký các bảng vào Base.metadata)
 
     if not config.DATABASE_URL:
         _ensure_mysql_database()
+    # create_all không sửa bảng đã có: database cũ vẫn giữ người giữ trong bảng asset, server
+    # chạy tiếp thì mọi tài sản đang cấp phát sẽ như chưa giao cho ai. Dừng hẳn cho an toàn.
+    if legacy_holder_columns():
+        raise RuntimeError(
+            "Database được tạo từ bản cũ: người giữ tài sản còn nằm trong bảng asset. Trong thư mục "
+            "server/, chạy một lần lệnh `python migrate_asset_assignment.py` (bằng python của .venv) "
+            "để chuyển sang bảng asset_assignment, rồi chạy lại server."
+        )
     Base.metadata.create_all(engine)
 
     with SessionLocal() as db:

@@ -1,11 +1,16 @@
 """Quy tắc cấp phát / thu hồi / đổi trạng thái.
 
-Mỗi hàm đổi tài sản + ghi custody_log rồi commit một lần (cùng 1 transaction).
+Mỗi hàm đổi tài sản + ghi custody_log rồi commit một lần (cùng 1 transaction). Người giữ nằm
+ở bảng asset_assignment và chỉ đổi qua đây: cấp phát thêm dòng, thu hồi xóa dòng.
+
+Route gọi các hàm này phải lấy tài sản với khóa dòng (_get_asset(..., lock=True) trong
+routes/assets.py). Kết nối MySQL chạy READ COMMITTED (database.py) nên asset.assignment đọc sau
+khóa là bản mới nhất.
 """
 from sqlalchemy.orm import Session
 
 from ..models import (
-    ARCHIVED, DEPLOYED, READY, Asset, CustodyLog, Employee, Location, User,
+    ARCHIVED, DEPLOYED, READY, Asset, AssetAssignment, CustodyLog, Employee, Location, User,
 )
 
 STATUS_LABELS = {
@@ -43,14 +48,16 @@ def checkout(db: Session, asset: Asset, actor: User, employee_id: int | None,
             "Chỉ cấp phát được tài sản đang Sẵn sàng cấp phát. "
             f"Tài sản này đang ở trạng thái {STATUS_LABELS[asset.status]}."
         )
-    if employee_id is not None and db.get(Employee, employee_id) is None:
+    employee = db.get(Employee, employee_id) if employee_id is not None else None
+    if employee_id is not None and employee is None:
         raise BusinessError("Không tìm thấy nhân viên đã chọn.", 404)
-    if location_id is not None and db.get(Location, location_id) is None:
+    location = db.get(Location, location_id) if location_id is not None else None
+    if location_id is not None and location is None:
         raise BusinessError("Không tìm thấy vị trí đã chọn.", 404)
 
     asset.status = DEPLOYED
-    asset.assigned_employee_id = employee_id
-    asset.assigned_location_id = location_id
+    # Gán qua quan hệ (không db.add riêng) để tài sản trả về ngay sau đó đã có người giữ
+    asset.assignment = AssetAssignment(employee=employee, location=location)
     add_log(db, asset, actor, "checkout", READY, DEPLOYED, employee_id, location_id, note)
     db.commit()
     db.refresh(asset)
@@ -61,11 +68,12 @@ def checkin(db: Session, asset: Asset, actor: User, new_status: str, note: str |
     if asset.status != DEPLOYED:
         raise BusinessError("Tài sản này chưa được cấp phát nên không thu hồi được.")
 
-    # Lưu lại ai/vị trí nào vừa trả tài sản
-    prev_employee, prev_location = asset.assigned_employee_id, asset.assigned_location_id
+    # Lưu lại ai/vị trí nào vừa trả tài sản trước khi xóa dòng đang sử dụng
+    held = asset.assignment
+    prev_employee = held.employee_id if held else None
+    prev_location = held.location_id if held else None
     asset.status = new_status
-    asset.assigned_employee_id = None
-    asset.assigned_location_id = None
+    asset.assignment = None  # delete-orphan: dòng asset_assignment bị xóa khi commit
     add_log(db, asset, actor, "checkin", DEPLOYED, new_status, prev_employee, prev_location, note)
     db.commit()
     db.refresh(asset)

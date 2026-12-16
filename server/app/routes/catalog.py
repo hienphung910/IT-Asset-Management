@@ -5,7 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import Asset, AssetModel, Category, Employee, Location, Manufacturer
+from ..models import Asset, AssetAssignment, AssetModel, Category, Employee, Location, Manufacturer
 from ..schemas import (
     AssetModelOut, AssetOut, CategoryIn, CategoryOut, EmployeeIn, EmployeeOut, LocationIn,
     LocationOut,
@@ -135,5 +135,6 @@ def update_employee(employee_id: int, data: EmployeeIn, db: Session = Depends(ge
 def employee_assets(employee_id: int, db: Session = Depends(get_db)):
     """Tài sản nhân viên đang giữ."""
     _get_or_404(db, Employee, employee_id, "Không tìm thấy nhân viên.")
-    stmt = select(Asset).where(Asset.assigned_employee_id == employee_id).order_by(Asset.id)
+    stmt = (select(Asset).join(Asset.assignment)
+            .where(AssetAssignment.employee_id == employee_id).order_by(Asset.id))
     return db.scalars(stmt).all()

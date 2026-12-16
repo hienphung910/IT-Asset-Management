@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (
-    READY, STATUSES, Agent, Asset, AssetModel, AssetSoftware, Category, CustodyLog, Employee,
-    Manufacturer, User,
+    READY, STATUSES, Agent, Asset, AssetAssignment, AssetModel, AssetSoftware, Category,
+    CustodyLog, Employee, Manufacturer, User,
 )
 from ..schemas import (
     AssetIn, AssetOut, AssetPage, CheckinIn, CheckoutIn, InventoryOut, LogOut, StatusIn,
@@ -42,13 +42,15 @@ def _only_visible(stmt, viewer: User):
         return stmt
     if viewer.employee_id is None:  # chưa nối hồ sơ nhân viên thì chưa có "tài sản của tôi"
         return stmt.where(false())
-    return stmt.where(Asset.assigned_employee_id == viewer.employee_id)
+    # EXISTS trên bảng đang sử dụng: không thêm join nên không đụng tới group_by của /stats
+    return stmt.where(Asset.assignment.has(AssetAssignment.employee_id == viewer.employee_id))
 
 
 def _get_visible_asset(db: Session, asset_id: int, viewer: User) -> Asset:
     """Như _get_asset, nhưng tài sản của người khác thì báo như không tồn tại (không lộ là có)."""
     asset = _get_asset(db, asset_id)
-    own = viewer.employee_id is not None and asset.assigned_employee_id == viewer.employee_id
+    held = asset.assignment
+    own = viewer.employee_id is not None and held is not None and held.employee_id == viewer.employee_id
     if not (has_permission(viewer.role, VIEW_ALL) or own):
         raise HTTPException(404, "Không tìm thấy tài sản này.")
     return asset
@@ -130,9 +132,11 @@ def list_assets(
     db: Session = Depends(get_db),
     viewer: User = Depends(current_user),
 ):
+    # asset_assignment.asset_id là unique nên join này không nhân đôi dòng tài sản
     stmt = _only_visible(
         select(Asset)
-        .outerjoin(Employee, Asset.assigned_employee_id == Employee.id)
+        .outerjoin(AssetAssignment, AssetAssignment.asset_id == Asset.id)
+        .outerjoin(Employee, AssetAssignment.employee_id == Employee.id)
         .outerjoin(AssetModel, Asset.model_id == AssetModel.id),
         viewer,
     )

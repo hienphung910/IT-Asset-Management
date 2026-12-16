@@ -213,8 +213,10 @@ class AssetOut(OutModel):
     manufacturer: str | None
     model: str | None
     notes: str | None
+    # Người giữ đọc từ bảng đang sử dụng (asset_assignment); cả ba trống khi chưa cấp phát
     assigned_employee: EmployeeOut | None
     assigned_location: LocationOut | None
+    assigned_at: datetime | None
     created_at: datetime | None
     updated_at: datetime | None
 

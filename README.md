@@ -12,7 +12,7 @@
 ### Tài sản
 
 - Thêm, sửa, tìm theo mã, tên, serial hoặc người giữ. Mã để trống thì tự sinh dạng `TS-000001`.
-- Cấp phát cho một nhân viên hoặc một vị trí, thu hồi khi trả.
+- Cấp phát cho một nhân viên hoặc một vị trí, thu hồi khi trả. Ai đang giữ tài sản nào nằm ở bảng riêng `asset_assignment` (bảng "đang sử dụng"), không nằm trong bảng tài sản.
 - Năm trạng thái: Sẵn sàng cấp phát, Đang sử dụng, Đang sửa chữa, Hỏng / Chờ thanh lý, Đã thanh lý. Đã thanh lý là trạng thái cuối.
 - Mọi thay đổi được ghi nhật ký kèm tài khoản thao tác.
 - Mã QR và tem in cho từng thiết bị.
@@ -201,7 +201,23 @@ Lưu ý:
 - Chạy thật nên dùng HTTPS. Server dùng chứng chỉ tự ký thì thêm `--ca-file` kèm đường dẫn tệp CA khi kết nạp hoặc cài.
 - Agent đã chạy thật trên Linux. Trên Windows 11, phần thu thập và gửi báo cáo của `itam-agent.exe` (`show`, `enroll`, `run`) đã chạy thật; phần dịch vụ (`install`, `uninstall`, tự chạy khi bật máy) mới được thử từng phần khi không có quyền Administrator, chưa cài thật lần nào. macOS chưa thử trên máy thật.
 
+## Sơ đồ cơ sở dữ liệu
+
+`docs/SoDoERD.html` là sơ đồ ERD vẽ theo kiểu MySQL Workbench, mở bằng trình duyệt: phóng to, thu nhỏ, rê chuột lên một bảng để xem các quan hệ của nó. `docs/SoDoERD.svg` là riêng sơ đồ, để chèn vào báo cáo. Đổi bảng thì vẽ lại bằng `docs/gen_erd.py` (chạy ở thư mục gốc repo bằng python của `server/.venv`); bảng hay khóa ngoại mới cần thêm vị trí trong `LAYOUT` và đường nối trong `ROUTES` của tệp đó.
+
 ## Nâng cấp từ bản cũ
+
+### Tách người giữ ra bảng `asset_assignment`
+
+Database tạo trước thay đổi này còn hai cột `assigned_employee_id`, `assigned_location_id` trong bảng `asset`, và server sẽ dừng lúc khởi động kèm hướng dẫn. Tắt server, sao lưu database, rồi chạy một lần trong thư mục `server/`:
+
+```powershell
+.venv\Scripts\python migrate_asset_assignment.py
+```
+
+Trên Linux/macOS dùng `.venv/bin/python`. Script tạo bảng `asset_assignment`, chép người giữ của các tài sản đang cấp phát sang đó (thời điểm giao lấy từ lần cấp phát gần nhất trong nhật ký), rồi xóa hai cột cũ. Chạy lại không sao: phần đã chuyển thì bỏ qua. Script chạy được với cả MySQL và SQLite.
+
+### Sáu vai trò
 
 Database tạo trước khi có sáu vai trò: chạy hai lệnh sau một lần, hoặc xóa database để server tạo lại.
 
@@ -219,6 +235,7 @@ Vai trò `staff` cũ nay là Kiểm toán (`auditor`), quyền giữ nguyên.
 ```
 server/
   app/                 API, bảng dữ liệu, quy tắc cấp phát và thu hồi
+  migrate_asset_assignment.py  chuyển database cũ sang bảng asset_assignment (chạy một lần)
   agent/               agent chạy trên máy trạm và script đóng gói itam-agent.exe (build.py)
   static/              giao diện web
     index.html         nạp các tệp dưới đây theo thứ tự
@@ -227,6 +244,9 @@ server/
     app.js, app.css    màn thật
     mock/              màn mẫu và dữ liệu mẫu
   requirements.txt     thư viện Python
+docs/
+  SoDoERD.html         sơ đồ ERD (mở bằng trình duyệt), SoDoERD.svg để chèn vào báo cáo
+  gen_erd.py           vẽ lại sơ đồ từ các model
 mockup/
   index.html           mở tệp này để xem mockup
   css/, js/            giao diện và màn hình mẫu theo từng module

@@ -672,6 +672,7 @@ async function viewAssetDetail(id) {
           <h2>Thông tin</h2>
           <dl class="info">
             <dt>Đang giao cho</dt><dd>${holder(a)}</dd>
+            ${a.assigned_at ? `<dt>Giao từ</dt><dd class="mono">${fmtDate(a.assigned_at)}</dd>` : ""}
             <dt>Danh mục</dt><dd>${a.category ? esc(a.category.name) : "Chưa phân loại"}</dd>
             <dt>Serial</dt><dd class="mono">${a.serial_number ? esc(a.serial_number) : "Chưa có"}</dd>
             <dt>Hãng / Model</dt><dd>${esc([a.manufacturer, a.model].filter(Boolean).join(" / ") || "Chưa có")}</dd>
