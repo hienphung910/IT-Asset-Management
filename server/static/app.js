@@ -1249,7 +1249,7 @@ async function viewAgents(newCode = null) {
   const installSteps = code => `
     ${hasExe
       ? `<p><a class="btn btn-sm" href="/api/agent/download/windows" download>Tải itam-agent.exe cho Windows</a></p>`
-      : `<p class="warn">Máy chủ chưa có bộ cài itam-agent.exe. Người quản trị máy chủ tạo nó bằng lệnh python agent/build.py, chạy trong thư mục server trên một máy Windows.</p>`}
+      : ""}
     <pre class="codebox"><span class="c"># Windows: PowerShell mở bằng quyền Administrator, không cần cài Python</span>
 cd $env:TEMP
 curl.exe -fsSLo itam-agent.exe ${esc(origin)}/api/agent/download/windows
@@ -1258,8 +1258,7 @@ curl.exe -fsSLo itam-agent.exe ${esc(origin)}/api/agent/download/windows
 <span class="c"># Linux, macOS (cần Python 3.8 trở lên; chạy bằng sudo để đọc được serial của máy)</span>
 curl -fsSLo itam_agent.py ${esc(origin)}/api/agent/script
 sudo python3 itam_agent.py enroll --server ${esc(origin)} --code ${esc(code)}
-sudo python3 itam_agent.py run</pre>
-    <small class="field-hint">Trên Windows, agent được cài thành dịch vụ "ITAM Agent": chạy ngầm, tự chạy mỗi khi bật máy và gửi báo cáo đầu tiên ngay. Thay cho các lệnh trên, có thể bấm đúp itam-agent.exe rồi nhập địa chỉ ${esc(origin)} và mã kết nạp. Xem trạng thái: <code>&amp; "C:\\Program Files\\ITAM Agent\\itam-agent.exe" status</code>. Gỡ: <code>.\\itam-agent.exe uninstall</code> (trong thư mục có tệp đã tải).</small>`;
+sudo python3 itam_agent.py run</pre>`;
 
   $app.innerHTML = `
     <div class="page-head">
@@ -1331,7 +1330,6 @@ sudo python3 itam_agent.py run</pre>
       <details class="install field-hint" style="margin-top:14px">
         <summary>Các lệnh cài agent</summary>
         ${installSteps("MÃ_KẾT_NẠP")}
-        <p style="margin-top:10px">Thay MÃ_KẾT_NẠP bằng mã vừa tạo, dán nguyên mã, không thêm dấu ngoặc hay dấu nháy.</p>
       </details>`}
     </section>
 
