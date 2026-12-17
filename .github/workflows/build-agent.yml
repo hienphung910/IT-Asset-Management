@@ -1,0 +1,38 @@
+# Đóng gói agent thành itam-agent.exe trên máy Windows của GitHub
+# (PyInstaller không build chéo hệ điều hành, nên không build được trên máy Linux).
+# Chạy tay ở tab Actions, hoặc tự chạy khi agent đổi. Tệp exe nằm trong mục Artifacts của lần chạy.
+name: Build Windows agent
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "server/agent/itam_agent.py"
+      - "server/agent/build.py"
+      - "server/agent/requirements-build.txt"
+      - ".github/workflows/build-agent.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Đóng gói agent
+        working-directory: server
+        run: python agent/build.py
+
+      - name: Chạy thử tệp exe
+        working-directory: server
+        run: agent/dist/itam-agent.exe --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itam-agent-windows
+          path: server/agent/dist/itam-agent.exe
+          if-no-files-found: error
