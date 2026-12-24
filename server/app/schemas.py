@@ -1,10 +1,16 @@
 """Kiểm tra dữ liệu gửi lên (In) và định dạng dữ liệu trả về (Out)."""
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel, ConfigDict, Field, NaiveDatetime, StrictBool, ValidationInfo, field_validator,
+    model_validator,
+)
+
+from .scanner import DEFAULT_LIMIT, check_address, count_addresses
+from .services import scan_schedule
 
 
 class InModel(BaseModel):
@@ -628,3 +634,231 @@ class AuditLogOut(OutModel):
 class AuditLogPage(BaseModel):
     items: list[AuditLogOut]
     total: int
+
+
+# ---------- Mục tiêu quét, danh sách loại trừ, lịch quét (NV-1.1.2) ----------
+
+ScheduleKind = Literal["none", "once", "interval", "weekly"]
+SCHEDULE_KIND_LABELS = {"none": "không có lịch", "once": "chạy một lần", "interval": "lặp theo chu kỳ",
+                        "weekly": "theo tuần"}
+SCAN_TARGET_MAX_LINES = 256        # số dòng địa chỉ của một mục tiêu
+SCAN_TARGET_MAX_CREDENTIALS = 20   # số bộ thông tin xác thực gắn vào một mục tiêu
+SCAN_INTERVAL_MIN_MINUTES = 5
+SCAN_INTERVAL_MAX_MINUTES = 365 * 24 * 60
+SCAN_WEEKLY_MAX_SLOTS = 70         # số cặp (ngày, giờ) của lịch theo tuần
+_HH_MM_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)(:00)?")
+
+
+class WeeklySlot(BaseModel):
+    """Một giờ chạy trong một ngày của tuần."""
+    weekday: int   # 0 = thứ Hai … 6 = Chủ nhật
+    at_time: time
+
+
+def _only_one_schedule(kind: str, what: str) -> ValueError:
+    return ValueError(f"Mỗi mục tiêu chỉ có một kiểu lịch. Kiểu đang chọn là «{SCHEDULE_KIND_LABELS[kind]}» "
+                      f"nên không gửi kèm {what}.")
+
+
+class ScanTargetIn(InModel):
+    """Form thêm và sửa một mục tiêu quét. Lịch gồm `schedule_kind` và các ô của đúng kiểu đó:
+        none      không có ô nào
+        once      run_at
+        interval  starts_at, every_minutes
+        weekly    weekly (các cặp ngày và giờ)
+    Gửi kèm ô của một kiểu lịch khác thì bị từ chối tại ô đó, không bỏ qua: database không có
+    ràng buộc "nhiều nhất một kiểu lịch", nên dữ liệu gửi lên phải rõ ràng.
+
+    Địa chỉ được kiểm tra bằng lõi quét (`check_address`, chỉ xem cú pháp, KHÔNG hỏi DNS) và trả
+    về ở dạng đã chuẩn hóa. Mọi thời điểm là giờ máy chủ, không kèm múi giờ, tính tới phút.
+
+    Thứ tự khai báo các trường có ý nghĩa: validator của các ô lịch đọc schedule_kind qua info.data.
+    Bật / tắt mục tiêu không nằm ở form này (PUT /api/scan-targets/{id}/enabled)."""
+    name: str = Field(max_length=150)
+    addresses: list[str]
+    credential_ids: list[int] = []   # theo thứ tự thử
+    schedule_kind: ScheduleKind = "none"
+    run_at: NaiveDatetime | None = Field(default=None, validate_default=True)
+    starts_at: NaiveDatetime | None = Field(default=None, validate_default=True)
+    every_minutes: int | None = Field(default=None, validate_default=True)
+    weekly: list[WeeklySlot] | None = Field(default=None, validate_default=True)
+
+    @field_validator("addresses")
+    @classmethod
+    def _check_addresses(cls, v: list[str]) -> list[str]:
+        lines = [line for line in (item.strip() for item in v) if line]
+        if not lines:
+            raise ValueError("Chưa nhập địa chỉ nào.")
+        if len(lines) > SCAN_TARGET_MAX_LINES:
+            raise ValueError(f"Mục tiêu có quá nhiều dòng địa chỉ: tối đa {SCAN_TARGET_MAX_LINES} dòng.")
+        result: list[str] = []
+        problems: list[str] = []
+        for line in lines:
+            try:
+                text = check_address(line).text
+            except ValueError as exc:  # câu lỗi của lõi quét có nêu dòng sai; địa chỉ không phải bí mật
+                problems.append(str(exc))
+                continue
+            if text not in result:  # hai dòng chuẩn hóa ra cùng một địa chỉ thì giữ một
+                result.append(text)
+        if problems:
+            more = len(problems) - 3
+            raise ValueError(" ".join(problems[:3]) + (f" Còn {more} dòng khác cũng sai dạng." if more > 0 else ""))
+        count_addresses(result, DEFAULT_LIMIT)  # vượt giới hạn thì ném ValueError kèm câu tiếng Việt
+        return result
+
+    @field_validator("credential_ids")
+    @classmethod
+    def _check_credential_ids(cls, v: list[int]) -> list[int]:
+        if len(v) > SCAN_TARGET_MAX_CREDENTIALS:
+            raise ValueError(f"Mỗi mục tiêu gắn tối đa {SCAN_TARGET_MAX_CREDENTIALS} bộ thông tin xác thực.")
+        if len(set(v)) != len(v):
+            raise ValueError("Mỗi bộ thông tin xác thực chỉ gắn một lần vào một mục tiêu.")
+        return v
+
+    @field_validator("run_at")
+    @classmethod
+    def _check_run_at(cls, v: datetime | None, info: ValidationInfo) -> datetime | None:
+        kind = info.data.get("schedule_kind")
+        if kind is None:  # schedule_kind đã có lỗi riêng
+            return v
+        if kind != "once":
+            if v is not None:
+                raise _only_one_schedule(kind, "thời điểm chạy một lần")
+            return None
+        if v is None:
+            raise ValueError("Chưa nhập ngày và giờ chạy.")
+        return v.replace(second=0, microsecond=0)
+
+    @field_validator("starts_at")
+    @classmethod
+    def _check_starts_at(cls, v: datetime | None, info: ValidationInfo) -> datetime | None:
+        kind = info.data.get("schedule_kind")
+        if kind is None:
+            return v
+        if kind != "interval":
+            if v is not None:
+                raise _only_one_schedule(kind, "thời điểm bắt đầu của lịch lặp theo chu kỳ")
+            return None
+        if v is None:
+            raise ValueError("Chưa nhập ngày và giờ bắt đầu.")
+        return v.replace(second=0, microsecond=0)
+
+    @field_validator("every_minutes")
+    @classmethod
+    def _check_every_minutes(cls, v: int | None, info: ValidationInfo) -> int | None:
+        kind = info.data.get("schedule_kind")
+        if kind is None:
+            return v
+        if kind != "interval":
+            if v is not None:
+                raise _only_one_schedule(kind, "chu kỳ lặp")
+            return None
+        if v is None:
+            raise ValueError("Chưa nhập chu kỳ lặp.")
+        if v < SCAN_INTERVAL_MIN_MINUTES:
+            raise ValueError(f"Chu kỳ lặp ngắn nhất là {SCAN_INTERVAL_MIN_MINUTES} phút.")
+        if v > SCAN_INTERVAL_MAX_MINUTES:
+            raise ValueError(f"Chu kỳ lặp dài nhất là {SCAN_INTERVAL_MAX_MINUTES // 1440} ngày.")
+        return v
+
+    # Tự đọc từng cặp ở đây thay vì để Pydantic kiểm tra từng phần tử: lỗi của một phần tử sẽ mang
+    # loc kết thúc bằng số thứ tự hoặc tên trường con, giao diện không biết đánh dấu ô nào.
+    @field_validator("weekly", mode="before")
+    @classmethod
+    def _read_weekly(cls, v):
+        if v is None:
+            return None
+        if not isinstance(v, list):
+            raise ValueError("Lịch theo tuần phải là danh sách các cặp ngày và giờ.")
+        slots = set()
+        for item in v:
+            weekday = item.get("weekday") if isinstance(item, dict) else None
+            at = item.get("at_time") if isinstance(item, dict) else None
+            if isinstance(weekday, bool) or not isinstance(weekday, int) or not 0 <= weekday <= 6:
+                raise ValueError("Lịch theo tuần: ngày phải là số từ 0 (thứ Hai) đến 6 (Chủ nhật).")
+            match = _HH_MM_RE.fullmatch(at) if isinstance(at, str) else None
+            if match is None:
+                raise ValueError("Lịch theo tuần: giờ chạy phải viết dạng HH:MM, từ 00:00 đến 23:59.")
+            slots.add((weekday, time(int(match.group(1)), int(match.group(2)))))
+        return [{"weekday": weekday, "at_time": at} for weekday, at in sorted(slots)]
+
+    @field_validator("weekly")
+    @classmethod
+    def _check_weekly(cls, v: list[WeeklySlot] | None, info: ValidationInfo) -> list[WeeklySlot] | None:
+        kind = info.data.get("schedule_kind")
+        if kind is None:
+            return v
+        if kind != "weekly":
+            if v:
+                raise _only_one_schedule(kind, "lịch theo tuần")
+            return None
+        if not v:
+            raise ValueError("Lịch theo tuần cần ít nhất một ngày và một giờ chạy.")
+        if len(v) > SCAN_WEEKLY_MAX_SLOTS:
+            raise ValueError(f"Lịch theo tuần có tối đa {SCAN_WEEKLY_MAX_SLOTS} cặp ngày và giờ.")
+        return v
+
+    def schedule(self) -> scan_schedule.Schedule | None:
+        """Lịch đã kiểm tra, ở dạng mà services/scan_schedule.py và services/scan_targets.py dùng."""
+        if self.schedule_kind == "once":
+            return scan_schedule.Once(self.run_at)
+        if self.schedule_kind == "interval":
+            return scan_schedule.Interval(self.starts_at, self.every_minutes)
+        if self.schedule_kind == "weekly":
+            return scan_schedule.Weekly(tuple((slot.weekday, slot.at_time) for slot in self.weekly))
+        return None
+
+
+class ScanTargetEnabledIn(BaseModel):
+    enabled: StrictBool
+
+
+class ScanCredentialBrief(OutModel):
+    """Phần của một bộ thông tin xác thực mà người có scan.view hoặc scan.manage được thấy: đủ để
+    biết mục tiêu dùng bộ nào. Tài khoản, thuật toán và mọi thứ khác của bộ không nằm ở đây."""
+    id: int
+    name: str
+    kind: str
+
+
+class ScanScheduleOut(BaseModel):
+    kind: ScheduleKind
+    run_at: datetime | None = None        # once
+    starts_at: datetime | None = None     # interval
+    every_minutes: int | None = None      # interval
+    weekly: list[WeeklySlot] = []         # weekly
+
+
+class ScanTargetOut(BaseModel):
+    id: int
+    name: str
+    enabled: bool
+    addresses: list[str]
+    address_count: int                    # số địa chỉ sẽ dò, chưa trừ danh sách loại trừ
+    credentials: list[ScanCredentialBrief]  # theo thứ tự thử
+    schedule: ScanScheduleOut
+    schedule_text: str                    # lịch viết thành câu, để hiện ở bảng
+    next_run_at: datetime | None          # trống khi không có lịch, đang tắt, hoặc không còn lần nào
+
+
+class ScanExclusionIn(InModel):
+    """Một dòng của danh sách loại trừ. Chỉ nhận IP, dải IP hoặc CIDR: lõi quét dừng cả phiên khi
+    một tên máy trong danh sách loại trừ không phân giải được, nên không nhận tên máy từ đầu."""
+    address: str = Field(max_length=255)
+    note: str | None = Field(default=None, max_length=255)
+
+    @field_validator("address")
+    @classmethod
+    def _check_address(cls, v: str) -> str:
+        parsed = check_address(v)
+        if parsed.kind == "hostname":
+            raise ValueError("Danh sách loại trừ chỉ nhận địa chỉ IP, dải IP hoặc CIDR, không nhận tên máy. "
+                             "Nhập địa chỉ IP của máy đó.")
+        return parsed.text
+
+
+class ScanExclusionOut(OutModel):
+    id: int
+    address: str
+    note: str | None
