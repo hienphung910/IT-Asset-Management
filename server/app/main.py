@@ -2,17 +2,22 @@
 
 Chạy (trong thư mục server):  .venv\\Scripts\\python -m uvicorn app.main:app --reload --port 8000
 """
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
 
 from .config import SERVER_DIR
 from .database import init_db
-from .routes import agents, assets, auth, catalog
+from .routes import agents, assets, auth, catalog, scan_credentials
+from .services import scan_secrets
 from .services.custody import BusinessError
+
+log = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
@@ -24,6 +29,9 @@ async def lifespan(app: FastAPI):
             "Không kết nối được MySQL. Kiểm tra: (1) đã bật service MySQL80 chưa, "
             "(2) DB_USER / DB_PASSWORD trong server/.env đã đúng chưa."
         ) from exc
+    problem = scan_secrets.key_problem()
+    if problem:  # server vẫn chạy; chỉ thao tác cần khóa bị từ chối với đúng câu này
+        log.warning("Thông tin xác thực dùng để quét: %s", problem)
     yield
 
 
@@ -46,12 +54,39 @@ async def business_error_handler(request: Request, exc: BusinessError):
     return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
 
 
+@app.exception_handler(scan_secrets.SecretError)
+async def secret_error_handler(request: Request, exc: scan_secrets.SecretError):
+    return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
+
+
+# Các khóa của ctx mà giao diện đọc (validationMessage trong app.js); đều là giới hạn, không phải dữ liệu
+_SAFE_CTX_KEYS = ("max_length", "min_length", "ge", "le", "gt", "lt", "expected")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    """Lỗi 422 mặc định của FastAPI kèm khóa "input" lặp lại nguyên văn dữ liệu vừa gửi, với lỗi ở
+    cấp model là cả body: mật khẩu đăng nhập hay bí mật của bộ thông tin xác thực sẽ nằm trong
+    response. Ở đây chỉ trả những gì giao diện cần (type, loc, msg và vài giới hạn trong ctx);
+    dữ liệu gửi lên không bao giờ được lặp lại. Đừng gỡ trình xử lý này."""
+    errors = []
+    for err in exc.errors():
+        item = {"type": err.get("type"), "loc": list(err.get("loc", ())), "msg": err.get("msg")}
+        ctx = {k: v for k, v in (err.get("ctx") or {}).items()
+               if k in _SAFE_CTX_KEYS and isinstance(v, (int, float, str))}
+        if ctx:
+            item["ctx"] = ctx
+        errors.append(item)
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
 app.include_router(auth.router)
 app.include_router(auth.users_router)
 app.include_router(catalog.router)
 app.include_router(assets.router)
 app.include_router(agents.machine_router)
 app.include_router(agents.router)
+app.include_router(scan_credentials.router)
 
 # Web UI (đặt cuối cùng để không che các đường dẫn /api và /docs)
 app.mount("/", NoCacheStaticFiles(directory=SERVER_DIR / "static", html=True), name="static")

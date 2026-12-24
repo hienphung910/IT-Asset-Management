@@ -170,7 +170,7 @@
       { path: "agents", label: "Agent & máy chờ", icon: "radar", roles: STAFF, real: true, perm: "asset.view_all" },
       { path: "discovery/targets", label: "Mục tiêu & lịch quét", icon: "target", roles: ["admin", "infra", "audit"] },
       { path: "discovery/runs", label: "Phiên quét", icon: "activity", roles: ["admin", "infra", "audit"] },
-      { path: "discovery/credentials", label: "Thông tin xác thực", icon: "key", roles: ["admin", "infra"] },
+      { path: "discovery/credentials", label: "Thông tin xác thực", icon: "key", roles: ["admin", "infra"], real: true, perm: "scan.credential.manage" },
       { path: "discovery/connectors", label: "Ảo hóa, cloud, MDM", icon: "cloud", roles: ["admin", "infra", "audit"] },
       { path: "discovery/satellites", label: "Trạm quét vệ tinh", icon: "satellite", roles: ["admin", "infra", "audit"] },
       { path: "discovery/duplicates", label: "Nghi trùng", icon: "copy", roles: ["admin", "infra", "asset", "audit"], count: cnt(() => M.data.duplicates.filter((d) => d.state === "open").length), tone: "warn" },

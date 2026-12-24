@@ -342,6 +342,14 @@
     .pick-side { grid-column: 2; align-items: flex-start; text-align: left; }
   }
 
+  /* ===================== Thông tin xác thực dùng để quét ===================== */
+  .cred-kind-fields { margin-top: 16px; }
+  .cred-kind-fields:empty { display: none; }
+  #cred-form .field-hint { display: block; margin-top: 12px; }
+  textarea.key-input { font: 400 12.5px/1.5 var(--font-mono); min-height: 168px; white-space: pre; overflow-x: auto; }
+  td.cred-targets { min-width: 160px; max-width: 320px; }
+  td.cred-changes { min-width: 220px; max-width: 420px; font-size: 13px; }
+
   /* ===================== Màn hình nhỏ ===================== */
   @media (max-width: 1000px) {
     .detail-grid { grid-template-columns: 1fr; }

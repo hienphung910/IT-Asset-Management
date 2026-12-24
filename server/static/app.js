@@ -151,6 +151,9 @@ const FIELD_LABELS = {
   employee_id: "Hồ sơ nhân viên",
   username: "Tên đăng nhập", password: "Mật khẩu", role: "Vai trò",
   current_password: "Mật khẩu hiện tại", new_password: "Mật khẩu mới",
+  kind: "Loại", private_key: "Khóa riêng", passphrase: "Passphrase", community: "Chuỗi community",
+  auth_protocol: "Thuật toán xác thực", auth_password: "Mật khẩu xác thực",
+  priv_protocol: "Mã hóa", priv_password: "Mật khẩu mã hóa",
 };
 // Agent (Module 1). MATCHED_BY: máy được gắn với tài sản nhờ đâu (Agent.matched_by phía server)
 const MATCHED_BY = {
@@ -1675,6 +1678,287 @@ function linkDialog(g, agents, done) {
   load();
 }
 
+// ===================== Thông tin xác thực dùng để quét (NV-1.1.1) =====================
+// Loại của một bộ: cùng mã với CredentialKind trong app/schemas.py và CRED_KINDS trong app/models.py
+const CRED_KINDS = { winrm: "Windows (WinRM)", ssh: "SSH", snmp_v2c: "SNMP v2c", snmp_v3: "SNMP v3" };
+const SNMP_AUTH = { SHA: "SHA", SHA256: "SHA-256", MD5: "MD5" };
+const SNMP_PRIV = { AES: "AES", DES: "DES" };
+const SNMP_V3_MIN_PASSWORD = 8;  // cùng quy tắc với server (SNMP_V3_MIN_PASSWORD trong app/schemas.py)
+// Nhật ký kiểm toán: hành động (audit_log.action) và tên trường (audit_log_change.field)
+const AUDIT_ACTIONS = { create: "Thêm", view: "Xem", update: "Sửa", delete: "Xóa", test: "Thử kết nối", use: "Dùng khi quét" };
+const CRED_LOG_FIELDS = {
+  name: "Tên", kind: "Loại", username: "Tài khoản", auth_protocol: "Thuật toán xác thực",
+  priv_protocol: "Mã hóa", secret: "Giá trị bí mật",
+};
+const CRED_LOG_SIZE = 20;
+let credLogOffset = 0;  // trang đang xem của bảng nhật ký
+
+// Một dòng thay đổi của nhật ký thành chữ. Giá trị bí mật không bao giờ có trong nhật ký, chỉ có "đã đổi".
+function credChangeText(c) {
+  const label = CRED_LOG_FIELDS[c.field] || c.field;
+  if (c.field === "secret") return `${label}: đã đổi`;
+  const show = v => v == null ? (c.field === "priv_protocol" ? "không mã hóa" : "trống")
+    : c.field === "kind" ? (CRED_KINDS[v] || v) : c.field === "auth_protocol" ? (SNMP_AUTH[v] || v) : v;
+  return `${label}: ${show(c.old_value)} → ${show(c.new_value)}`;
+}
+
+async function viewScanCredentials() {
+  const creds = await api("/scan-credentials");
+  const account = c => c.kind === "snmp_v2c" ? `<span class="muted">Không có</span>`
+    : `<span class="mono">${esc(c.username)}</span>${c.kind === "snmp_v3"
+      ? `<div class="cell-sub">${esc(SNMP_AUTH[c.auth_protocol] || c.auth_protocol)} · ${c.priv_protocol ? `mã hóa ${esc(SNMP_PRIV[c.priv_protocol] || c.priv_protocol)}` : "không mã hóa"}</div>` : ""}`;
+
+  $app.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Thông tin xác thực dùng để quét</h1>
+        <p class="subtitle">Tài khoản Windows, tài khoản và khóa SSH, chuỗi SNMP mà máy chủ dùng để đăng nhập thiết bị khi quét mạng. Giá trị bí mật được mã hóa khi lưu và không xem lại được.</p>
+      </div>
+      <a class="btn btn-primary" href="#/discovery/credentials/new">+ Thêm thông tin xác thực</a>
+    </div>
+    <section class="panel table-panel">
+      <div class="toolbar"><h2>Bộ thông tin xác thực (${creds.length})</h2></div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Tên gợi nhớ</th><th>Loại</th><th>Tài khoản</th><th>Đang dùng bởi</th><th>Dùng gần nhất</th><th></th></tr></thead>
+        <tbody id="cred-rows">
+          ${creds.map(c => `
+            <tr>
+              <td class="wrap"><div class="cell-name">${esc(c.name)}</div></td>
+              <td>${esc(CRED_KINDS[c.kind] || c.kind)}</td>
+              <td>${account(c)}</td>
+              <td class="wrap cred-targets">${c.targets.length ? esc(c.targets.join(", ")) : `<span class="muted">Chưa gắn mục tiêu nào</span>`}</td>
+              <td class="mono muted">${c.last_used_at ? esc(fmtDate(c.last_used_at)) : "Chưa dùng"}</td>
+              <td><div class="row-actions">
+                <a class="btn btn-sm" href="#/discovery/credentials/${c.id}">Xem / sửa</a>
+                <button class="btn btn-sm" data-del="${c.id}">Xóa</button>
+              </div></td>
+            </tr>`).join("") || emptyRow(6, 'Chưa có bộ thông tin xác thực nào. Bấm "+ Thêm thông tin xác thực" để nhập bộ đầu tiên.')}
+        </tbody>
+      </table></div>
+    </section>
+    <section class="panel table-panel">
+      <div class="toolbar"><h2>Nhật ký truy cập thông tin xác thực</h2></div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Thời điểm</th><th>Người thao tác</th><th>Hành động</th><th>Bộ thông tin</th><th>Chi tiết</th><th>Từ địa chỉ</th></tr></thead>
+        <tbody id="cred-log"></tbody>
+      </table></div>
+      <div class="table-foot" id="cred-log-foot"></div>
+    </section>`;
+
+  $app.querySelector("#cred-rows").onclick = async e => {
+    const btn = e.target.closest("[data-del]");
+    if (!btn) return;
+    const c = creds.find(x => x.id === Number(btn.dataset.del));
+    if (!confirm(`Xóa bộ thông tin xác thực "${c.name}"? Giá trị bí mật đã lưu của bộ này bị xóa hẳn, không khôi phục được.`)) return;
+    try {
+      await api(`/scan-credentials/${c.id}`, { method: "DELETE" });
+      toast(`Đã xóa bộ thông tin xác thực "${c.name}"`);
+    } catch (err) {
+      showError(err);  // còn mục tiêu quét dùng: server từ chối và nêu tên mục tiêu
+    }
+    viewScanCredentials().catch(showError);
+  };
+  await refreshCredentialLog();
+}
+
+async function refreshCredentialLog() {
+  const page = await api(`/scan-credentials/audit-log?limit=${CRED_LOG_SIZE}&offset=${credLogOffset}`);
+  const rows = document.getElementById("cred-log");
+  if (!rows) return;  // đã sang trang khác trong lúc chờ
+  if (!page.items.length && credLogOffset > 0) {  // trang đang xem không còn dòng nào
+    credLogOffset = 0;
+    return refreshCredentialLog();
+  }
+  rows.innerHTML = page.items.map(l => `
+    <tr>
+      <td class="mono muted">${esc(fmtDate(l.created_at))}</td>
+      <td>${l.actor ? `${esc(l.actor.full_name)}<div class="cell-sub mono">${esc(l.actor.username)}</div>` : `<span class="muted">Hệ thống</span>`}</td>
+      <td>${esc(AUDIT_ACTIONS[l.action] || l.action)}</td>
+      <td class="wrap">${l.object_name ? esc(l.object_name) : `Bộ số ${l.object_id}`}${l.object_deleted ? ` <span class="muted">(đã xóa)</span>` : ""}</td>
+      <td class="wrap cred-changes">${l.action === "update" ? l.changes.map(c => `<div>${esc(credChangeText(c))}</div>`).join("") : ""}</td>
+      <td class="mono muted">${l.actor_ip ? esc(l.actor_ip) : "Không rõ"}</td>
+    </tr>`).join("") || emptyRow(6, "Chưa có dòng nhật ký nào.");
+
+  const foot = document.getElementById("cred-log-foot");
+  const from = page.total ? credLogOffset + 1 : 0;
+  const pages = Math.max(1, Math.ceil(page.total / CRED_LOG_SIZE));
+  const current = Math.floor(credLogOffset / CRED_LOG_SIZE) + 1;
+  foot.innerHTML = `
+    <span>Hiển thị ${from}-${credLogOffset + page.items.length} trong ${page.total}</span>
+    <div class="pager">
+      <button class="btn btn-sm" id="cred-log-prev" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+      <span>Trang ${current}/${pages}</span>
+      <button class="btn btn-sm" id="cred-log-next" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+    </div>`;
+  foot.querySelector("#cred-log-prev").onclick = () => { credLogOffset -= CRED_LOG_SIZE; refreshCredentialLog().catch(showError); };
+  foot.querySelector("#cred-log-next").onclick = () => { credLogOffset += CRED_LOG_SIZE; refreshCredentialLog().catch(showError); };
+}
+
+// Form thêm / sửa một bộ. Mở form sửa là gọi GET /scan-credentials/{id}, server ghi một dòng "Xem"
+// vào nhật ký. Giá trị bí mật đang lưu không bao giờ về tới trình duyệt: các ô bí mật luôn trống,
+// để trống khi sửa nghĩa là giữ nguyên.
+async function viewScanCredentialForm(id) {
+  const saved = id ? await api(`/scan-credentials/${id}`) : null;
+  // Giá trị đang nhập của các ô theo loại; giữ lại khi đổi loại hay đổi cách đăng nhập để không phải gõ lại
+  const draft = {
+    username: saved?.username ?? "", auth_protocol: saved?.auth_protocol ?? "SHA",
+    priv_protocol: saved?.priv_protocol ?? "", ssh_auth: saved?.ssh_auth ?? "password",
+  };
+
+  $app.innerHTML = `
+    <div>
+      <a class="back" href="#/discovery/credentials">← Thông tin xác thực</a>
+      <h1>${id ? "Sửa thông tin xác thực" : "Thêm thông tin xác thực"}</h1>
+    </div>
+    <form id="cred-form" class="panel" novalidate autocomplete="off">
+      <div class="form-grid">
+        <label for="c-name"><span>Tên gợi nhớ <span class="req">*</span></span>
+          <input id="c-name" name="name" maxlength="150" value="${esc(saved?.name ?? "")}" placeholder="VD: AD dịch vụ quét">
+        </label>
+        <label for="c-kind"><span>Loại <span class="req">*</span></span>
+          <select id="c-kind" name="kind">
+            ${Object.entries(CRED_KINDS).map(([k, label]) => `<option value="${k}" ${k === (saved?.kind ?? "winrm") ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      <div class="form-grid cred-kind-fields" id="cred-kind-fields"></div>
+      <small class="field-hint" id="cred-secret-hint"></small>
+      ${id ? `<small class="field-hint">${saved.targets.length
+        ? `Mục tiêu quét đang dùng bộ này: ${esc(saved.targets.join(", "))}.` : "Chưa có mục tiêu quét nào dùng bộ này."}</small>` : ""}
+      <div class="form-actions">
+        <button class="btn btn-primary">${id ? "Lưu thay đổi" : "Thêm thông tin xác thực"}</button>
+        <a class="btn" href="#/discovery/credentials">Hủy</a>
+      </div>
+    </form>`;
+
+  const form = $app.querySelector("#cred-form");
+  const box = $app.querySelector("#cred-kind-fields");
+  const hint = $app.querySelector("#cred-secret-hint");
+  watchFieldErrors(form);
+
+  // Khi nào bắt buộc nhập bí mật: thêm mới, hoặc bí mật đang lưu không còn hợp với cấu hình mới.
+  // Server kiểm tra lại đúng các điều kiện này (routes/scan_credentials.py).
+  const secretRequired = () => {
+    if (!id) return true;
+    const kind = form.kind.value;
+    if (kind !== saved.kind) return true;
+    if (kind === "ssh") return !!saved.ssh_auth && draft.ssh_auth !== saved.ssh_auth;
+    if (kind === "snmp_v3") return !!draft.priv_protocol !== !!saved.priv_protocol;
+    return false;
+  };
+
+  const renderKindFields = () => {
+    const kind = form.kind.value;
+    const need = secretRequired();
+    const star = need ? ' <span class="req">*</span>' : "";
+    const keep = need ? "" : "Để trống nếu giữ nguyên";
+    const text = (name, label, attrs = "") => `
+      <label for="c-${name}"><span>${label} <span class="req">*</span></span>
+        <input id="c-${name}" name="${name}" maxlength="150" value="${esc(draft[name] ?? "")}" autocomplete="off" spellcheck="false" ${attrs}>
+      </label>`;
+    // autocomplete="new-password": trình duyệt không tự điền mật khẩu đăng nhập ITAM vào đây
+    const secret = (name, label, max, required = need, placeholder = keep) => `
+      <label for="c-${name}"><span>${label}${required ? ' <span class="req">*</span>' : ""}</span>
+        <input id="c-${name}" name="${name}" type="password" maxlength="${max}" autocomplete="new-password" placeholder="${placeholder}">
+      </label>`;
+    const select = (name, label, options) => `
+      <label for="c-${name}"><span>${label}</span>
+        <select id="c-${name}" name="${name}">
+          ${options.map(([v, l]) => `<option value="${v}" ${v === draft[name] ? "selected" : ""}>${l}</option>`).join("")}
+        </select>
+      </label>`;
+
+    if (kind === "winrm") {
+      box.innerHTML = text("username", "Tài khoản", 'placeholder="VD: CONGTY\\svc-quet hoặc svc-quet@congty.local"')
+        + secret("password", "Mật khẩu", 256);
+    } else if (kind === "ssh") {
+      box.innerHTML = text("username", "Tài khoản", 'placeholder="VD: itam-scan"')
+        + select("ssh_auth", "Cách đăng nhập", [["password", "Mật khẩu"], ["key", "Khóa riêng"]])
+        + (draft.ssh_auth === "key"
+          ? `<label class="full" for="c-private_key"><span>Khóa riêng${star}</span>
+               <textarea id="c-private_key" name="private_key" class="key-input" maxlength="20000" rows="8" autocomplete="off" spellcheck="false"
+                 placeholder="${need ? "Dán toàn bộ nội dung tệp khóa riêng, từ dòng -----BEGIN … PRIVATE KEY-----" : "Để trống nếu giữ nguyên"}"></textarea>
+             </label>` + secret("passphrase", "Passphrase của khóa (nếu có)", 256, false, "")
+          : secret("password", "Mật khẩu", 256));
+    } else if (kind === "snmp_v2c") {
+      box.innerHTML = secret("community", "Chuỗi community", 255);
+    } else {
+      box.innerHTML = text("username", "Tên bảo mật (security name)", 'placeholder="VD: itam-snmp"')
+        + select("auth_protocol", "Thuật toán xác thực", Object.entries(SNMP_AUTH))
+        + secret("auth_password", "Mật khẩu xác thực", 256)
+        + select("priv_protocol", "Mã hóa", [["", "Không mã hóa"], ...Object.entries(SNMP_PRIV)])
+        + (draft.priv_protocol ? secret("priv_password", "Mật khẩu mã hóa", 256) : "");
+    }
+    // Bí mật đã gõ dở thì giữ lại sau khi vẽ lại (đặt qua .value, không chèn vào HTML)
+    for (const el of box.querySelectorAll('input[type="password"], textarea')) el.value = draft[el.name] ?? "";
+
+    hint.textContent = !id ? "Giá trị bí mật được mã hóa khi lưu. Lưu xong không xem lại được, chỉ nhập giá trị mới để thay."
+      : kind !== saved.kind ? "Đổi loại thì phải nhập giá trị bí mật mới."
+      : need ? (kind === "ssh" ? "Đổi cách đăng nhập thì phải nhập giá trị bí mật mới."
+        : "Bật hoặc tắt mã hóa thì phải nhập lại mật khẩu xác thực" + (draft.priv_protocol ? " và mật khẩu mã hóa." : "."))
+      : "Giá trị bí mật đang lưu không xem lại được. Để trống các ô bí mật thì giữ nguyên; đã nhập thì phải nhập đủ, giá trị mới thay hẳn giá trị cũ.";
+  };
+  const remember = () => { for (const el of box.querySelectorAll("[name]")) draft[el.name] = el.value; };
+
+  box.addEventListener("input", remember);
+  box.addEventListener("change", e => {
+    remember();
+    // Hai ô chọn này quyết định form có những ô bí mật nào
+    if (e.target.name === "ssh_auth" || e.target.name === "priv_protocol") renderKindFields();
+  });
+  form.kind.addEventListener("change", renderKindFields);
+  renderKindFields();
+
+  form.onsubmit = async e => {
+    e.preventDefault();
+    remember();
+    const kind = form.kind.value;
+    const need = secretRequired();
+    const rules = [{ name: "name", label: "tên gợi nhớ", required: true }];
+    if (kind !== "snmp_v2c") rules.push({ name: "username", label: kind === "snmp_v3" ? "tên bảo mật (security name)" : "tài khoản", required: true });
+    let ok = checkFields(form, rules);
+    // Ô bí mật không qua checkFields: hàm đó bỏ khoảng trắng hai đầu, còn bí mật phải giữ nguyên văn
+    const val = name => form.elements[name]?.value ?? "";
+    const bad = (name, message) => { markInvalid(form.elements[name], message, ok); ok = false; };
+    const body = { name: form.name.value, kind };
+    if (kind !== "snmp_v2c") body.username = val("username");
+    if (kind === "winrm" || (kind === "ssh" && draft.ssh_auth === "password")) {
+      if (val("password")) body.password = val("password");
+      else if (need) bad("password", "Chưa nhập mật khẩu.");
+    } else if (kind === "ssh") {
+      if (val("private_key")) {
+        body.private_key = val("private_key");
+        if (val("passphrase")) body.passphrase = val("passphrase");
+      } else if (need) bad("private_key", "Chưa dán khóa riêng.");
+      else if (val("passphrase")) bad("private_key", "Passphrase chỉ dùng cùng khóa riêng: dán cả khóa riêng vào ô này.");
+    } else if (kind === "snmp_v2c") {
+      if (val("community")) body.community = val("community");
+      else if (need) bad("community", "Chưa nhập chuỗi community.");
+    } else {
+      body.auth_protocol = val("auth_protocol");
+      body.priv_protocol = val("priv_protocol") || null;
+      const auth = val("auth_password"), priv = val("priv_password");
+      const tooShort = v => v && v.length < SNMP_V3_MIN_PASSWORD;
+      if (auth) body.auth_password = auth;
+      if (priv) body.priv_password = priv;
+      if (!auth && (need || priv)) bad("auth_password", priv && !need ? "Đổi mật khẩu mã hóa thì phải nhập lại cả mật khẩu xác thực." : "Chưa nhập mật khẩu xác thực.");
+      else if (tooShort(auth)) bad("auth_password", `Mật khẩu xác thực SNMP v3 cần ít nhất ${SNMP_V3_MIN_PASSWORD} ký tự.`);
+      if (body.priv_protocol) {
+        if (!priv && (need || auth)) bad("priv_password", "Chưa nhập mật khẩu mã hóa.");
+        else if (tooShort(priv)) bad("priv_password", `Mật khẩu mã hóa SNMP v3 cần ít nhất ${SNMP_V3_MIN_PASSWORD} ký tự.`);
+      }
+    }
+    if (!ok) return;
+    try {
+      const out = await api(id ? `/scan-credentials/${id}` : "/scan-credentials", { method: id ? "PUT" : "POST", body });
+      toast(id ? `Đã lưu thay đổi của "${out.name}"` : `Đã thêm bộ thông tin xác thực "${out.name}"`);
+      location.hash = "#/discovery/credentials";
+    } catch (err) {
+      showFormError(form, err);
+    }
+  };
+}
+
 // ===================== Đăng ký màn thật với khung trang =====================
 // Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
 // Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
@@ -1689,6 +1973,9 @@ const routes = [
   ["locations", () => viewSimple(SIMPLE.locations), "asset.view_all", "locations", "Vị trí"],
   ["categories", () => viewSimple(SIMPLE.categories), "asset.view_all", "categories", "Danh mục"],
   ["agents", () => viewAgents(), "asset.view_all", "agents", "Agent"],
+  ["discovery/credentials", () => viewScanCredentials(), "scan.credential.manage", "discovery/credentials", "Thông tin xác thực"],
+  ["discovery/credentials/new", () => viewScanCredentialForm(null), "scan.credential.manage", "discovery/credentials", "Thêm thông tin xác thực"],
+  ["discovery/credentials/:id", p => viewScanCredentialForm(Number(p.id)), "scan.credential.manage", "discovery/credentials", "Sửa thông tin xác thực"],
   ["users", () => viewUsers(), "user.manage", "users", "Tài khoản"],
   ["settings", () => viewSettings(), null, null, "Cài đặt"],
 ];

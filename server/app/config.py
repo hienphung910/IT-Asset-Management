@@ -23,3 +23,8 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "").strip()
 # Agent báo cáo cấu hình máy mỗi bao nhiêu phút. Server gửi con số này cho agent sau mỗi lần
 # báo cáo, nên đổi ở đây là đủ, không phải sửa trên từng máy.
 AGENT_REPORT_INTERVAL_MINUTES = max(5, int(os.getenv("AGENT_REPORT_INTERVAL_MINUTES", "360")))
+
+# Khóa mã hóa bí mật của các bộ thông tin xác thực dùng để quét (AES-256-GCM): 32 byte viết dạng
+# base64. Thiếu hoặc sai thì server vẫn chạy; chỉ các thao tác cần khóa bị từ chối kèm lý do
+# (xem services/scan_secrets.py). Mất khóa thì phải nhập lại bí mật của mọi bộ.
+SCAN_SECRET_KEY = os.getenv("SCAN_SECRET_KEY", "").strip()
