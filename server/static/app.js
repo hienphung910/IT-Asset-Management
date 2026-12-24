@@ -157,6 +157,7 @@ const FIELD_LABELS = {
   addresses: "Địa chỉ", address: "Địa chỉ", credential_ids: "Bộ thông tin xác thực",
   schedule_kind: "Kiểu lịch", run_at: "Thời điểm chạy", starts_at: "Thời điểm bắt đầu",
   every_minutes: "Chu kỳ lặp", weekly: "Lịch theo tuần", enabled: "Trạng thái bật / tắt",
+  host: "Máy cần thử", ssh_host_key: "Khóa máy chủ SSH", fingerprint: "Dấu vân tay của khóa",
 };
 // Agent (Module 1). MATCHED_BY: máy được gắn với tài sản nhờ đâu (Agent.matched_by phía server)
 const MATCHED_BY = {
@@ -1701,6 +1702,24 @@ const CRED_LOG_SIZE = 20;
 let credLogOffset = 0;  // trang đang xem của bảng nhật ký
 
 // Một dòng thay đổi của nhật ký thành chữ. Giá trị bí mật không bao giờ có trong nhật ký, chỉ có "đã đổi".
+// Ô "Chi tiết" của một dòng nhật ký: thay đổi của dòng "Sửa", máy và kết quả của dòng "Thử kết nối",
+// phiên quét của dòng "Dùng khi quét"
+function credLogDetail(l) {
+  if (l.action === "update") return l.changes.map(c => `<div>${esc(credChangeText(c))}</div>`).join("");
+  if (l.action === "test" && l.test) {
+    return `<div><span class="mono">${esc(l.test.host)}</span>: ${l.test.succeeded ? "kết nối được" : "không kết nối được"}</div>`
+      + (l.test.message ? `<div class="muted">${esc(l.test.message)}</div>` : "");
+  }
+  if (l.action === "use") {
+    return l.changes.filter(c => c.field === "scan_run" && c.new_value).map(c => {
+      const id = /^#(\d+)/.exec(c.new_value)?.[1];
+      const text = `Phiên quét ${esc(c.new_value)}`;
+      return `<div>${id && can("scan.view") ? `<a href="#/discovery/runs/${id}">${text}</a>` : text}</div>`;
+    }).join("");
+  }
+  return "";
+}
+
 function credChangeText(c) {
   const label = CRED_LOG_FIELDS[c.field] || c.field;
   if (c.field === "secret") return `${label}: đã đổi`;
@@ -1782,7 +1801,7 @@ async function refreshCredentialLog() {
       <td>${l.actor ? `${esc(l.actor.full_name)}<div class="cell-sub mono">${esc(l.actor.username)}</div>` : `<span class="muted">Hệ thống</span>`}</td>
       <td>${esc(AUDIT_ACTIONS[l.action] || l.action)}</td>
       <td class="wrap">${l.object_name ? esc(l.object_name) : `Bộ số ${l.object_id}`}${l.object_deleted ? ` <span class="muted">(đã xóa)</span>` : ""}</td>
-      <td class="wrap cred-changes">${l.action === "update" ? l.changes.map(c => `<div>${esc(credChangeText(c))}</div>`).join("") : ""}</td>
+      <td class="wrap cred-changes">${credLogDetail(l)}</td>
       <td class="mono muted">${l.actor_ip ? esc(l.actor_ip) : "Không rõ"}</td>
     </tr>`).join("") || emptyRow(6, "Chưa có dòng nhật ký nào.");
 
@@ -1799,6 +1818,60 @@ async function refreshCredentialLog() {
     </div>`;
   foot.querySelector("#cred-log-prev").onclick = () => { credLogOffset -= CRED_LOG_SIZE; refreshCredentialLog().catch(showError); };
   foot.querySelector("#cred-log-next").onclick = () => { credLogOffset += CRED_LOG_SIZE; refreshCredentialLog().catch(showError); };
+}
+
+// Khối "Thử kết nối" của form sửa. Bộ SSH đi hai bước khi máy đích chưa có khóa máy chủ đã duyệt:
+// lần gọi đầu server không gửi bí mật mà chỉ trả dấu vân tay (needs_host_key_confirmation); người
+// dùng đối chiếu rồi xác nhận thì gọi lại kèm đúng dấu vân tay đó.
+function bindCredentialTest(saved) {
+  const form = $app.querySelector("#test-form");
+  const out = $app.querySelector("#test-result");
+  const button = form.querySelector("#test-run");
+  watchFieldErrors(form);
+
+  const send = async (host, sshHostKey) => {
+    button.disabled = true;
+    button.textContent = "Đang thử…";
+    out.innerHTML = `<p class="muted">Đang kết nối tới ${esc(host)}. Máy không trả lời thì có thể phải chờ gần một phút.</p>`;
+    try {
+      const body = { host };
+      if (sshHostKey) body.ssh_host_key = sshHostKey;
+      show(host, await api(`/scan-credentials/${saved.id}/test`, { method: "POST", body }));
+    } catch (err) {
+      out.innerHTML = "";
+      showFormError(form, err);  // địa chỉ sai dạng hoặc nằm trong danh sách loại trừ: báo tại ô
+    } finally {
+      button.disabled = false;
+      button.textContent = "Thử kết nối";
+    }
+  };
+  const show = (host, r) => {
+    const detail = `<span class="muted">${esc(SCAN_PROTOCOLS[r.protocol] || r.protocol)} tới <span class="mono">${esc(host)}</span>, ${Number(r.seconds).toFixed(1)} giây</span>`;
+    if (r.needs_host_key_confirmation && r.ssh_host_key) {
+      out.innerHTML = `
+        <span class="led s-maintenance">Chưa đăng nhập: cần xác nhận khóa máy chủ SSH</span>
+        <p>${esc(r.message)}</p>
+        <div class="fingerprint mono">${esc(r.ssh_host_key)}</div>
+        <p class="field-hint">Xác nhận chỉ dùng cho đúng lần thử này. Muốn phiên quét đăng nhập được máy này thì duyệt khóa ở kết quả của một phiên quét.</p>
+        <div class="row-actions">
+          <button class="btn btn-primary" id="test-confirm">Khóa đúng, đăng nhập thử</button>
+          <button class="btn" id="test-cancel">Hủy</button>
+        </div>`;
+      out.querySelector("#test-confirm").onclick = () => send(host, r.ssh_host_key);
+      out.querySelector("#test-cancel").onclick = () => { out.innerHTML = ""; };
+      return;
+    }
+    out.innerHTML = `
+      <span class="led ${r.ok ? "s-ready" : "s-broken"}">${r.ok ? "Kết nối được" : "Không kết nối được"}</span>
+      <p>${esc(r.message)}</p>
+      ${r.ssh_host_key ? `<div class="cell-sub">Khóa máy chủ SSH máy này đưa ra: <span class="mono fingerprint">${esc(r.ssh_host_key)}</span></div>` : ""}
+      ${detail}`;
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!checkFields(form, [{ name: "host", label: "máy cần thử", required: true }])) return;
+    send(form.host.value.trim());
+  };
 }
 
 // Form thêm / sửa một bộ. Mở form sửa là gọi GET /scan-credentials/{id}, server ghi một dòng "Xem"
@@ -1836,7 +1909,20 @@ async function viewScanCredentialForm(id) {
         <button class="btn btn-primary">${id ? "Lưu thay đổi" : "Thêm thông tin xác thực"}</button>
         <a class="btn" href="#/discovery/credentials">Hủy</a>
       </div>
-    </form>`;
+    </form>
+    ${id ? `
+    <section class="panel" id="cred-test">
+      <h2>Thử kết nối</h2>
+      <p class="field-hint">Đăng nhập thử một máy bằng giá trị bí mật đang lưu của bộ này rồi ngắt ngay, không thu thập gì. Thay đổi chưa lưu ở form trên không được dùng. Mỗi lần thử ghi một dòng vào nhật ký.</p>
+      <form id="test-form" class="inline-form" novalidate autocomplete="off">
+        <label for="t-host"><span>Máy cần thử <span class="req">*</span></span>
+          <input id="t-host" name="host" maxlength="255" spellcheck="false" placeholder="VD: 10.10.3.15 hoặc may-chu-01.congty.local">
+        </label>
+        <button class="btn" id="test-run">Thử kết nối</button>
+      </form>
+      <div class="test-result" id="test-result" aria-live="polite"></div>
+    </section>` : ""}`;
+  if (id) bindCredentialTest(saved);
 
   const form = $app.querySelector("#cred-form");
   const box = $app.querySelector("#cred-kind-fields");
@@ -2005,6 +2091,11 @@ async function viewScanTargets() {
   const nextCell = t => !t.enabled ? `<span class="muted">Đang tắt</span>`
     : t.next_run_at ? fmtServerMinute(t.next_run_at).split(" ").map(part => `<span class="mono">${esc(part)}</span>`).join(" ")
     : `<span class="muted">${t.schedule.kind === "none" ? "Không có lịch" : "Không còn lần chạy nào"}</span>`;
+  // Phiên gần nhất của mục tiêu, dẫn tới trang chi tiết của phiên đó
+  const lastCell = t => t.last_run
+    ? `<a href="#/discovery/runs/${t.last_run.id}">${fmtServerMinute(t.last_run.started_at).split(" ").map(part => `<span class="mono">${esc(part)}</span>`).join(" ")}</a>
+       <div>${runLed(RUN_STATES, t.last_run.state)}</div>`
+    : `<span class="muted">Chưa chạy</span>`;
 
   $app.innerHTML = `
     <div class="page-head">
@@ -2017,25 +2108,28 @@ async function viewScanTargets() {
     <section class="panel table-panel">
       <div class="toolbar"><h2>Mục tiêu quét (${targets.length})</h2></div>
       <div class="table-scroll"><table class="targets">
-        <thead><tr><th>Tên</th><th>Địa chỉ</th><th class="wrap">Bộ thông tin xác thực (theo thứ tự thử)</th><th>Lịch</th><th class="wrap">Lần chạy kế tiếp</th><th>Trạng thái</th>${manage ? "<th></th>" : ""}</tr></thead>
+        <thead><tr><th>Tên</th><th>Địa chỉ</th><th class="wrap">Bộ thông tin xác thực (theo thứ tự thử)</th><th>Lịch</th><th class="wrap">Lần chạy kế tiếp</th><th class="wrap">Lần chạy gần nhất</th>${manage ? "<th></th>" : ""}</tr></thead>
         <tbody id="target-rows">
           ${targets.map(t => `
             <tr>
-              <td class="wrap"><div class="cell-name">${esc(t.name)}</div></td>
+              <td class="wrap"><div class="cell-name">${esc(t.name)}</div>
+                <span class="led ${t.enabled ? "s-ready" : "s-archived"}">${t.enabled ? "Đang bật" : "Đã tắt"}</span></td>
               <td class="wrap target-addresses">${addressCell(t)}</td>
               <td class="wrap target-creds">${credCell(t)}</td>
               <td class="wrap target-schedule">${esc(t.schedule_text)}</td>
               <td class="wrap target-next">${nextCell(t)}</td>
-              <td><span class="led ${t.enabled ? "s-ready" : "s-archived"}">${t.enabled ? "Đang bật" : "Đã tắt"}</span></td>
-              ${manage ? `<td><div class="row-actions">
+              <td class="wrap target-last">${lastCell(t)}</td>
+              ${manage ? `<td><div class="target-actions">
+                <button class="btn btn-sm" data-run="${t.id}">Quét ngay</button>
+                <div class="row-actions">
                 <a class="btn btn-sm" href="#/discovery/targets/${t.id}">Sửa</a>
                 <button class="btn btn-sm" data-toggle="${t.id}">${t.enabled ? "Tắt" : "Bật"}</button>
                 <button class="btn btn-sm" data-del="${t.id}">Xóa</button>
-              </div></td>` : ""}
+              </div></div></td>` : ""}
             </tr>`).join("") || emptyRow(manage ? 7 : 6, manage ? 'Chưa có mục tiêu quét nào. Bấm "+ Thêm mục tiêu quét" để khai báo mục tiêu đầu tiên.' : "Chưa có mục tiêu quét nào.")}
         </tbody>
       </table></div>
-      <p class="table-foot">Giờ của lịch tính theo đồng hồ của máy chủ. Mục tiêu đang tắt không chạy theo lịch.</p>
+      <p class="table-foot">Giờ của lịch tính theo đồng hồ của máy chủ. Mục tiêu đang tắt không chạy theo lịch${manage ? ', nhưng vẫn quét được bằng nút "Quét ngay"' : ""}.</p>
     </section>
     <section class="panel table-panel">
       <div class="toolbar"><h2>Danh sách loại trừ (${exclusions.length})</h2></div>
@@ -2066,6 +2160,8 @@ async function viewScanTargets() {
   if (!manage) return;
 
   $app.querySelector("#target-rows").onclick = async e => {
+    const scan = e.target.closest("[data-run]");
+    if (scan) return startScanNow(targets.find(x => x.id === Number(scan.dataset.run)));
     const toggle = e.target.closest("[data-toggle]"), del = e.target.closest("[data-del]");
     if (!toggle && !del) return;
     const t = targets.find(x => x.id === Number((toggle || del).dataset[toggle ? "toggle" : "del"]));
@@ -2370,6 +2466,271 @@ async function viewScanTargetForm(id) {
   };
 }
 
+// ===================== Phiên quét (NV-1.1.3) =====================
+// Trạng thái phiên (ScanRunState trong app/schemas.py) và mức quét của một máy: [màu đèn, nhãn]
+const RUN_STATES = {
+  running: ["deployed", "Đang chạy"], stopping: ["maintenance", "Đang dừng"],
+  done: ["ready", "Hoàn tất"], stopped: ["archived", "Đã dừng"], failed: ["broken", "Hỏng"],
+};
+const RUN_OUTCOMES = { deep: ["ready", "Quét sâu"], shallow: ["maintenance", "Chưa quét sâu"], error: ["broken", "Lỗi"] };
+const SCAN_PROTOCOLS = { winrm: "WinRM", ssh: "SSH", snmp: "SNMP" };
+// Loại thiết bị do lõi quét đoán hoặc đọc được (DEVICE_TYPES trong app/scanner)
+const SCAN_DEVICE_TYPES = {
+  windows: "Windows", linux: "Linux", macos: "macOS", network: "Thiết bị mạng",
+  printer: "Máy in", ups: "UPS", unknown: "Chưa rõ",
+};
+const RUN_PAGE_SIZE = 50;
+const RUN_REFRESH_MS = 3000;  // nhịp tự làm mới khi còn phiên đang chạy
+let runListOffset = 0;
+
+// Ngày và giờ là hai khối riêng để ô hẹp thì giờ xuống dòng, không cắt giữa chừng
+const runMoment = s => fmtServerSecond(s).split(" ").map(part => `<span class="mono">${esc(part)}</span>`).join(" ");
+const runLed = (map, key) => `<span class="led s-${(map[key] || ["archived"])[0]}">${esc((map[key] || [0, key])[1])}</span>`;
+const runIsLive = run => run.state === "running" || run.state === "stopping";
+// Giờ máy chủ kèm giây ("24/12/2026 08:00:05"); tách chuỗi như serverMoment, không qua Date
+function fmtServerSecond(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(s || "");
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}:${m[6] || "00"}` : (s || "");
+}
+function runDuration(run) {
+  if (!run.finished_at) return "";
+  const seconds = Math.max(0, Math.round((new Date(run.finished_at) - new Date(run.started_at)) / 1000));
+  if (isNaN(seconds)) return "";
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds % 3600 / 60), s = seconds % 60;
+  return h ? `${h} giờ ${m} phút` : m ? `${m} phút ${s} giây` : `${s} giây`;
+}
+// Phiên do lịch chạy hay do ai bấm
+const runOrigin = run => run.scheduled_for
+  ? `Theo lịch<div class="cell-sub mono">điểm lịch ${esc(fmtServerMinute(run.scheduled_for))}</div>`
+  : run.requested_by ? `${esc(run.requested_by.full_name)}<div class="cell-sub">bấm Quét ngay</div>`
+  : `<span class="muted">Không rõ</span>`;
+
+// Tự làm mới một màn có phiên quét: gọi lại `load` sau mỗi nhịp, cho tới khi người dùng rời màn đó
+// (khung vẽ lại #app ở mỗi lần đổi trang). `load` trả true khi còn phiên đang chạy; trả false thì
+// ngừng làm mới, hoặc làm mới thưa hơn nếu có `idleMs`. Lỗi lúc làm mới (máy chủ đang khởi động
+// lại…) không hiện thông báo, chỉ thử lại thưa hơn.
+let liveTimer = null;
+function keepFresh(load, idleMs = 0) {
+  const box = $app, hash = location.hash;
+  const here = () => box.isConnected && $app === box && location.hash === hash;
+  clearTimeout(liveTimer);
+  const tick = async () => {
+    if (!here()) return;
+    let wait = RUN_REFRESH_MS;
+    try {
+      if (!await load()) wait = idleMs;
+    } catch (err) {
+      if (err.authRequired) return;
+      wait = RUN_REFRESH_MS * 3;
+    }
+    if (wait && here()) liveTimer = setTimeout(tick, wait);
+  };
+  liveTimer = setTimeout(tick, RUN_REFRESH_MS);
+}
+
+async function startScanNow(target) {
+  if (!confirm(`Quét ngay mục tiêu "${target.name}"? Máy chủ sẽ dò các địa chỉ của mục tiêu và đăng nhập bằng những bộ thông tin xác thực đã gắn.`)) return;
+  try {
+    const run = await api(`/scan-targets/${target.id}/run`, { method: "POST" });
+    toast(`Đã bắt đầu phiên quét #${run.id} cho "${target.name}"`);
+    location.hash = `#/discovery/runs/${run.id}`;
+  } catch (err) {
+    showError(err);  // mục tiêu đang có phiên chạy: server từ chối
+  }
+}
+
+async function viewScanRuns() {
+  const box = $app;
+  let shown = null;
+  const load = async () => {
+    const page = await api(`/scan-runs?limit=${RUN_PAGE_SIZE}&offset=${runListOffset}`);
+    if ($app !== box || !box.isConnected) return false;
+    if (!page.items.length && runListOffset > 0) {  // trang đang xem không còn dòng nào
+      runListOffset = 0;
+      return load();
+    }
+    const text = JSON.stringify(page);
+    if (text !== shown) {  // không vẽ lại khi chưa có gì đổi, để không mất chỗ đang chọn hay đang trỏ
+      shown = text;
+      draw(page);
+    }
+    return page.items.some(runIsLive);
+  };
+  const draw = page => {
+    const from = page.total ? runListOffset + 1 : 0;
+    const pages = Math.max(1, Math.ceil(page.total / RUN_PAGE_SIZE));
+    const current = Math.floor(runListOffset / RUN_PAGE_SIZE) + 1;
+    const live = page.items.filter(runIsLive).length;
+    box.innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1>Phiên quét</h1>
+          <p class="subtitle">Mỗi lần máy chủ quét một mục tiêu, theo lịch hoặc do người bấm "Quét ngay". Bấm vào một phiên để xem kết quả từng máy.</p>
+        </div>
+        ${can("scan.manage") ? `<a class="btn btn-primary" href="#/discovery/targets">Quét ngay…</a>` : ""}
+      </div>
+      <section class="panel table-panel">
+        <div class="toolbar"><h2>Lịch sử phiên quét (${page.total})</h2>${live ? `<span class="led s-deployed">${live} phiên đang chạy, tự làm mới</span>` : ""}</div>
+        <div class="table-scroll"><table class="runs">
+          <thead><tr><th>Phiên</th><th>Mục tiêu</th><th>Chạy bởi</th><th>Bắt đầu</th><th>Kết thúc</th><th>Trạng thái</th>
+            <th class="right wrap">Thấy / quét sâu / chưa sâu / lỗi</th></tr></thead>
+          <tbody id="run-rows">
+            ${page.items.map(r => `
+              <tr class="clickable" data-href="#/discovery/runs/${r.id}">
+                <td><a class="mono" href="#/discovery/runs/${r.id}">#${r.id}</a></td>
+                <td class="wrap"><div class="cell-name">${esc(r.target.name)}</div></td>
+                <td class="wrap run-origin">${runOrigin(r)}</td>
+                <td class="wrap run-moment">${runMoment(r.started_at)}</td>
+                <td class="wrap run-moment">${r.finished_at ? runMoment(r.finished_at) : `<span class="muted">Chưa xong</span>`}</td>
+                <td>${runLed(RUN_STATES, r.state)}</td>
+                <td class="mono right">${r.counts.found} / ${r.counts.deep} / ${r.counts.shallow} / ${r.counts.error}</td>
+              </tr>`).join("") || emptyRow(7, can("scan.manage")
+                ? 'Chưa có phiên quét nào. Mở trang Mục tiêu quét và bấm "Quét ngay", hoặc chờ tới giờ của lịch.'
+                : "Chưa có phiên quét nào.")}
+          </tbody>
+        </table></div>
+        <div class="table-foot">
+          <span>Hiển thị ${from}-${runListOffset + page.items.length} trong ${page.total}</span>
+          <div class="pager">
+            <button class="btn btn-sm" id="run-prev" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+            <span>Trang ${current}/${pages}</span>
+            <button class="btn btn-sm" id="run-next" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+          </div>
+        </div>
+      </section>`;
+    bindRowLinks(box.querySelector("#run-rows"));
+    const turn = step => () => { runListOffset = Math.max(0, runListOffset + step); load().catch(showError); };
+    box.querySelector("#run-prev").onclick = turn(-RUN_PAGE_SIZE);
+    box.querySelector("#run-next").onclick = turn(RUN_PAGE_SIZE);
+  };
+  await load();
+  keepFresh(load, RUN_REFRESH_MS * 5);  // phiên theo lịch có thể bắt đầu bất cứ lúc nào: không có phiên chạy vẫn làm mới, thưa hơn
+}
+
+// Chi tiết một phiên: tổng kết, câu kết thúc (lý do hỏng, bộ bị ngừng dùng…) và kết quả từng máy.
+// Khóa máy chủ SSH ở mỗi dòng là trạng thái hiện tại của thiết bị, nên nút duyệt nằm ngay ở đây.
+async function viewScanRun(id) {
+  const box = $app;
+  const manage = can("scan.manage");
+  let shown = null, run = null;
+
+  const load = async () => {
+    const data = await api(`/scan-runs/${id}`);
+    if ($app !== box || !box.isConnected) return false;
+    const text = JSON.stringify(data);
+    if (text !== shown) {
+      shown = text;
+      run = data;
+      draw();
+    }
+    return runIsLive(data);
+  };
+  const reload = () => load().then(live => { if (live) keepFresh(load); }).catch(showError);
+
+  const sshKeyCell = r => {
+    if (r.ssh_key_pending) {
+      return `<div class="host-key">
+        <div class="warn">${r.ssh_key_approved ? "Khóa máy chủ SSH vừa thấy khác khóa đã duyệt, đang chờ duyệt:" : "Khóa máy chủ SSH đang chờ duyệt:"}</div>
+        <div class="fingerprint mono">${esc(r.ssh_key_pending)}</div>
+        ${r.ssh_key_approved ? `<div class="cell-sub">Khóa đã duyệt: <span class="mono">${esc(r.ssh_key_approved)}</span></div>` : ""}
+        ${manage ? `<button class="btn btn-sm" data-approve="${r.id}">Duyệt khóa này</button>` : ""}
+      </div>`;
+    }
+    return r.ssh_key_approved ? `<div class="cell-sub">Khóa máy chủ SSH đã duyệt: <span class="mono">${esc(r.ssh_key_approved)}</span></div>` : "";
+  };
+
+  const draw = () => {
+    const c = run.counts;
+    const live = runIsLive(run);
+    const pending = run.results.filter(r => r.ssh_key_pending).length;
+    box.innerHTML = `
+      <div class="page-head">
+        <div>
+          <a class="back" href="#/discovery/runs">← Phiên quét</a>
+          <h1>Phiên quét <span class="mono">#${run.id}</span></h1>
+          <p class="subtitle">${esc(run.target.name)}</p>
+        </div>
+        ${manage ? `<div class="row-actions">
+          ${live ? `<button class="btn" id="run-stop" ${run.state === "stopping" ? "disabled" : ""}>${run.state === "stopping" ? "Đang dừng…" : "Dừng phiên"}</button>`
+            : `<button class="btn" id="run-again">Quét lại</button>`}
+        </div>` : ""}
+      </div>
+      <section class="run-stats" aria-label="Tổng kết phiên">
+        <div class="panel"><span class="num">${c.found}</span><span>Thiết bị trả lời</span></div>
+        <div class="panel"><span class="num">${c.deep}</span><span class="led s-ready">Quét sâu được</span></div>
+        <div class="panel"><span class="num">${c.shallow}</span><span class="led s-maintenance">Chưa quét sâu</span></div>
+        <div class="panel"><span class="num">${c.error}</span><span class="led s-broken">Lỗi</span></div>
+      </section>
+      ${run.state === "stopping" ? `<p class="panel run-note">Đã có yêu cầu dừng. Phiên đang làm nốt các máy quét dở rồi kết thúc; dữ liệu của những máy chưa quét lại vẫn giữ nguyên.</p>` : ""}
+      ${run.message ? `<p class="panel run-note ${run.state === "failed" ? "error" : ""}">${esc(run.message)}</p>` : ""}
+      <section class="panel">
+        <h2>Thông tin phiên</h2>
+        <dl class="info run-info">
+          <dt>Mục tiêu</dt><dd>${esc(run.target.name)}</dd>
+          <dt>Chạy bởi</dt><dd>${run.scheduled_for ? `Theo lịch, điểm lịch <span class="mono">${esc(fmtServerMinute(run.scheduled_for))}</span>`
+            : run.requested_by ? `${esc(run.requested_by.full_name)} <span class="muted mono">${esc(run.requested_by.username)}</span> bấm Quét ngay` : "Không rõ"}</dd>
+          <dt>Trạng thái</dt><dd>${runLed(RUN_STATES, run.state)}${live ? ` <span class="muted">tự làm mới</span>` : ""}</dd>
+          <dt>Bắt đầu</dt><dd class="mono">${esc(fmtServerSecond(run.started_at))}</dd>
+          <dt>Kết thúc</dt><dd>${run.finished_at ? `<span class="mono">${esc(fmtServerSecond(run.finished_at))}</span> <span class="muted">(${esc(runDuration(run))})</span>` : `<span class="muted">Chưa xong</span>`}</dd>
+          <dt>Số địa chỉ sẽ dò</dt><dd class="mono">${run.address_count}</dd>
+          ${run.stop_requested_at ? `<dt>Yêu cầu dừng</dt><dd>${run.stop_requested_by ? esc(run.stop_requested_by.full_name) : "Hệ thống"}
+            lúc <span class="mono">${esc(fmtServerSecond(run.stop_requested_at))}</span></dd>` : ""}
+        </dl>
+      </section>
+      <section class="panel table-panel">
+        <div class="toolbar"><h2>Kết quả từng máy (${run.results.length})</h2>
+          ${pending ? `<span class="warn">${pending} máy có khóa máy chủ SSH chờ duyệt</span>` : ""}</div>
+        <div class="table-scroll"><table class="run-results">
+          <thead><tr><th>IP / MAC</th><th>Tên máy</th><th>Loại</th><th class="wrap">Mức quét / giao thức</th><th>Lý do / ghi chú</th></tr></thead>
+          <tbody id="result-rows">
+            ${run.results.map(r => `
+              <tr>
+                <td><span class="mono">${esc(r.ip_address)}</span>
+                  <div class="cell-sub mono">${r.device.mac_address ? esc(r.device.mac_address) : "Chưa rõ MAC"}</div></td>
+                <td class="wrap run-host">${r.device.hostname ? esc(r.device.hostname) : `<span class="muted">Chưa rõ</span>`}</td>
+                <td>${esc(SCAN_DEVICE_TYPES[r.device.device_type] || r.device.device_type)}</td>
+                <td>${runLed(RUN_OUTCOMES, r.outcome)}
+                  ${r.protocol ? `<div class="cell-sub">qua ${esc(SCAN_PROTOCOLS[r.protocol] || r.protocol)}</div>` : ""}</td>
+                <td class="wrap run-reason">${r.message ? `<div>${esc(r.message)}</div>` : ""}${sshKeyCell(r)}</td>
+              </tr>`).join("") || emptyRow(5, live ? "Chưa có máy nào trả lời. Kết quả hiện dần khi phiên chạy." : "Không có máy nào trả lời trong phiên này.")}
+          </tbody>
+        </table></div>
+        <p class="table-foot">Chỉ máy có trả lời mới có dòng ở đây. Khóa máy chủ SSH hiện theo trạng thái hiện tại của thiết bị: máy chưa có khóa đã duyệt thì không nhận thông tin xác thực SSH nào.</p>
+      </section>`;
+
+    if (!manage) return;
+    const stop = box.querySelector("#run-stop"), again = box.querySelector("#run-again");
+    if (stop) stop.onclick = async () => {
+      if (!confirm(`Dừng phiên quét #${run.id}? Phiên làm nốt các máy đang quét dở rồi kết thúc.`)) return;
+      try {
+        await api(`/scan-runs/${run.id}/stop`, { method: "POST" });
+        toast(`Đã yêu cầu dừng phiên quét #${run.id}`);
+      } catch (err) {
+        showError(err);  // phiên vừa kết thúc
+      }
+      reload();
+    };
+    if (again) again.onclick = () => startScanNow(run.target);
+    box.querySelector("#result-rows").onclick = async e => {
+      const btn = e.target.closest("[data-approve]");
+      if (!btn) return;
+      const r = run.results.find(x => x.id === Number(btn.dataset.approve));
+      if (!confirm(`Duyệt khóa máy chủ SSH của ${r.ip_address}?\n\n${r.ssh_key_pending}\n\n`
+        + "Chỉ duyệt khi dấu vân tay này đúng là của máy đó (xem trên chính máy bằng lệnh ssh-keygen -lf với tệp khóa công khai của sshd). "
+        + "Từ phiên quét sau, máy đưa ra đúng khóa này sẽ nhận thông tin xác thực SSH.")) return;
+      try {
+        await api(`/scan-devices/${r.device.id}/ssh-key`, { method: "POST", body: { fingerprint: r.ssh_key_pending } });
+        toast(`Đã duyệt khóa máy chủ SSH của ${r.ip_address}. Quét lại để đăng nhập máy này.`);
+      } catch (err) {
+        showError(err);  // khóa chờ duyệt đã đổi trong lúc xem
+      }
+      reload();
+    };
+  };
+
+  if (await load()) keepFresh(load);
+}
+
 // ===================== Đăng ký màn thật với khung trang =====================
 // Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
 // Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
@@ -2387,6 +2748,8 @@ const routes = [
   ["discovery/targets", () => viewScanTargets(), "scan.view", "discovery/targets", "Mục tiêu và lịch quét"],
   ["discovery/targets/new", () => viewScanTargetForm(null), "scan.manage", "discovery/targets", "Thêm mục tiêu quét"],
   ["discovery/targets/:id", p => viewScanTargetForm(Number(p.id)), "scan.manage", "discovery/targets", "Sửa mục tiêu quét"],
+  ["discovery/runs", () => viewScanRuns(), "scan.view", "discovery/runs", "Phiên quét"],
+  ["discovery/runs/:id", p => viewScanRun(Number(p.id)), "scan.view", "discovery/runs", "Phiên quét"],
   ["discovery/credentials", () => viewScanCredentials(), "scan.credential.manage", "discovery/credentials", "Thông tin xác thực"],
   ["discovery/credentials/new", () => viewScanCredentialForm(null), "scan.credential.manage", "discovery/credentials", "Thêm thông tin xác thực"],
   ["discovery/credentials/:id", p => viewScanCredentialForm(Number(p.id)), "scan.credential.manage", "discovery/credentials", "Sửa thông tin xác thực"],

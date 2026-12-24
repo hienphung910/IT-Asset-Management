@@ -351,7 +351,7 @@
   td.cred-changes { min-width: 220px; max-width: 420px; font-size: 13px; }
 
   /* ===================== Mục tiêu quét, danh sách loại trừ, lịch quét ===================== */
-  /* Bảy cột phải vừa vùng nội dung của màn 1366 px: ô hẹp hơn bảng khác, các cột chữ dài được xuống dòng */
+  /* Bảy cột (trạng thái bật / tắt nằm dưới tên) phải vừa vùng nội dung của màn 1280 px: ô hẹp hơn bảng khác, các cột chữ dài được xuống dòng */
   table.targets th, table.targets td { padding-left: 12px; padding-right: 12px; }
   table.targets th:first-child, table.targets td:first-child { padding-left: 16px; }
   table.targets th:last-child, table.targets td:last-child { padding-right: 16px; }
@@ -388,6 +388,38 @@
   }
   fieldset.day-pick label:has(input:checked) { border-color: var(--ink); background: var(--surface-2); }
   fieldset.day-pick input { width: 15px; height: 15px; padding: 0; margin: 0; accent-color: var(--ink); }
+  /* ===================== Phiên quét ===================== */
+  .run-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .run-stats > .panel { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+  .run-stats .num { font: 600 26px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+  .run-stats .led { white-space: normal; }
+  p.run-note { margin: 0; padding: 12px 16px; line-height: 1.5; }
+  dl.run-info { grid-template-columns: 140px minmax(0, 1fr) 140px minmax(0, 1fr); margin-top: 12px; }
+  /* Hai bảng phiên quét phải vừa vùng nội dung của màn 1280 px (970 px): ô hẹp hơn bảng khác */
+  table.runs th, table.runs td, table.run-results th, table.run-results td { padding-left: 12px; padding-right: 12px; }
+  table.runs th:first-child, table.runs td:first-child, table.run-results th:first-child, table.run-results td:first-child { padding-left: 16px; }
+  table.runs th:last-child, table.runs td:last-child, table.run-results th:last-child, table.run-results td:last-child { padding-right: 16px; }
+  table.runs .cell-name { min-width: 120px; }
+  td.run-origin { min-width: 124px; }
+  td.run-moment { min-width: 84px; }
+  td.run-moment > .mono { display: inline-block; }
+  td.run-host { min-width: 96px; max-width: 180px; overflow-wrap: anywhere; }
+  table.run-results td { vertical-align: top; }
+  td.run-reason { min-width: 280px; font-size: 13px; line-height: 1.5; }
+  td.run-reason > div + div { margin-top: 6px; }
+  .host-key { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  /* Dấu vân tay hiện đủ, không cắt: người duyệt phải so từng ký tự với máy thật */
+  .fingerprint { word-break: break-all; user-select: all; font-size: 12.5px; }
+  #cred-test > .field-hint { display: block; margin: 8px 0 14px; max-width: 900px; }
+  .test-result { margin-top: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .test-result:empty { display: none; }
+  .test-result p { margin: 0; line-height: 1.5; max-width: 900px; }
+  td.target-last { min-width: 96px; }
+  td.target-last > a > .mono { display: inline-block; }
+  td.target-last .led { margin-top: 4px; }
+  table.targets .cell-name + .led { margin-top: 6px; font-size: 12px; }
+  .target-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+
   /* Ô ngày của M.dateInput: luật "input" ở trên thắng các luật .date-in của style.css, đặt lại ở đây */
   .date-in > input[data-date] { padding-right: 40px; }
   .date-in > .date-native { width: 38px; height: 38px; padding: 0; border: 0; }
@@ -406,6 +438,8 @@
     .legend button { flex-direction: row; justify-content: space-between; align-items: center; padding: 9px 12px; }
     .legend .num { font-size: 18px; }
     dl.info { grid-template-columns: 110px 1fr; }
+    dl.run-info { grid-template-columns: 110px 1fr; }
+    .run-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .log li { grid-template-columns: 1fr; gap: 4px; }
   }
 

@@ -11,9 +11,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import OperationalError
 
+from . import config
 from .config import SERVER_DIR
 from .database import init_db
-from .routes import agents, assets, auth, catalog, scan_credentials, scan_targets
+from .routes import agents, assets, auth, catalog, scan_credentials, scan_runs, scan_targets
 from .services import scan_secrets
 from .services.custody import BusinessError
 
@@ -32,7 +33,15 @@ async def lifespan(app: FastAPI):
     problem = scan_secrets.key_problem()
     if problem:  # server vẫn chạy; chỉ thao tác cần khóa bị từ chối với đúng câu này
         log.warning("Thông tin xác thực dùng để quét: %s", problem)
-    yield
+    # Luồng nền của phiên quét: đóng các phiên mà tiến trình chạy chúng đã chết, và (khi bộ lập
+    # lịch bật) chạy phiên cho các mục tiêu tới giờ. Tắt bộ lập lịch bằng SCAN_SCHEDULER_ENABLED=0.
+    if not config.SCAN_SCHEDULER_ENABLED:
+        log.warning("Bộ lập lịch quét đang tắt (SCAN_SCHEDULER_ENABLED=0): chỉ còn phiên do người bấm \"Quét ngay\".")
+    scan_runs.runner.start_background(schedule=config.SCAN_SCHEDULER_ENABLED)
+    try:
+        yield
+    finally:
+        scan_runs.runner.close()  # báo các phiên đang chạy dừng lại và chờ vài giây
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -88,6 +97,7 @@ app.include_router(agents.machine_router)
 app.include_router(agents.router)
 app.include_router(scan_credentials.router)
 app.include_router(scan_targets.router)
+app.include_router(scan_runs.router)
 
 # Web UI (đặt cuối cùng để không che các đường dẫn /api và /docs)
 app.mount("/", NoCacheStaticFiles(directory=SERVER_DIR / "static", html=True), name="static")

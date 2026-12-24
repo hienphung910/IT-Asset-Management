@@ -3,11 +3,15 @@
 Không hàm nào ở đây tự commit: route gọi rồi ghi audit_log và commit một lần. `set_credentials`
 có flush giữa chừng (xem lý do ở hàm đó), nên route phải bắt IntegrityError quanh các lệnh gọi này.
 """
+from datetime import datetime
+
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    ScanCredential, ScanScheduleInterval, ScanScheduleOnce, ScanScheduleWeekly, ScanTarget,
-    ScanTargetAddress, ScanTargetCredential,
+    AUDIT_CREATE, AUDIT_SCAN_TARGET, AUDIT_UPDATE, AuditLog, AuditLogChange, ScanCredential,
+    ScanScheduleInterval, ScanScheduleOnce, ScanScheduleWeekly, ScanTarget, ScanTargetAddress,
+    ScanTargetCredential,
 )
 from ..scanner import check_address
 from . import scan_schedule
@@ -112,3 +116,27 @@ def audit_fields(target: ScanTarget) -> dict[str, str | None]:
         "credentials": ", ".join(f"{i}. {c.name}" for i, c in enumerate(credentials, start=1)) or None,
         "schedule": scan_schedule.describe(schedule) if schedule is not None else None,
     }
+
+
+# Hai trường của audit_fields mà đổi thì lịch coi như bắt đầu lại từ lúc đó
+_SCHEDULE_FIELDS = ("schedule", "enabled")
+
+
+def schedule_set_at(db: Session, target_id: int | None = None) -> dict[int, datetime]:
+    """Lần gần nhất từng mục tiêu (hoặc chỉ một mục tiêu) được tạo, được bật / tắt hoặc được đổi
+    lịch, đọc từ nhật ký kiểm toán: dòng create, hoặc dòng update có thay đổi trường schedule /
+    enabled. Đây là tham số `not_before` của scan_schedule.next_run: điểm lịch nằm trước mốc này
+    không bao giờ chạy. Bảng scan_target cố ý không có cột cho việc này.
+
+    Mốc đã mất phần lẻ của giây (audit._now). Mục tiêu không có dòng nhật ký nào thì không có
+    trong kết quả."""
+    touched = (select(AuditLogChange.audit_log_id)
+               .where(AuditLogChange.audit_log_id == AuditLog.id,
+                      AuditLogChange.field.in_(_SCHEDULE_FIELDS))).exists()
+    stmt = (select(AuditLog.object_id, func.max(AuditLog.created_at))
+            .where(AuditLog.object_type == AUDIT_SCAN_TARGET,
+                   or_(AuditLog.action == AUDIT_CREATE, and_(AuditLog.action == AUDIT_UPDATE, touched)))
+            .group_by(AuditLog.object_id))
+    if target_id is not None:
+        stmt = stmt.where(AuditLog.object_id == target_id)
+    return {object_id: at for object_id, at in db.execute(stmt)}
