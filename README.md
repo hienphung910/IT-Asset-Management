@@ -244,9 +244,6 @@ server/
     app.js, app.css    màn thật
     mock/              màn mẫu và dữ liệu mẫu
   requirements.txt     thư viện Python
-docs/
-  SoDoERD.html         sơ đồ ERD (mở bằng trình duyệt), SoDoERD.svg để chèn vào báo cáo
-  gen_erd.py           vẽ lại sơ đồ từ các model
 mockup/
   index.html           mở tệp này để xem mockup
   css/, js/            giao diện và màn hình mẫu theo từng module
