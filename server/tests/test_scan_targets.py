@@ -8,12 +8,23 @@ Hai nhóm:
 - `ScanTargetApiTests`: cùng cách với test_scan_credentials.py, tự chạy uvicorn ở một cổng trống
   với database SQLite tạm rồi đọc thẳng database. Đặt ITAM_TEST_DATABASE_URL để chạy trên MySQL.
 """
+import base64
+import os
+import tempfile
 import unittest
 from datetime import datetime, time, timedelta
 from types import SimpleNamespace
+from unittest import mock
+
+from sqlalchemy import create_engine, text
 
 from app.services import scan_schedule
 from app.services.scan_schedule import Interval, Once, Weekly, next_run
+from tests.api_harness import ADMIN_PASSWORD, Client, Server, register_users
+
+SECRET_KEY = base64.b64encode(os.urandom(32)).decode()
+# Mọi giá trị bí mật dùng trong bộ kiểm tra đều chứa dấu này, để cuối cùng dò xem nó có lọt ra đâu không
+MARK = "BiMat-" + base64.b16encode(os.urandom(6)).decode()
 
 MON, TUE, WED, THU, FRI, SAT, SUN = range(7)
 
@@ -261,6 +272,719 @@ class ScheduleTextTests(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom):
                 imported.add((node.module or "").split(".")[0] if node.level == 0 else "(relative)")
         self.assertEqual(imported, {"dataclasses", "datetime"})
+
+
+class FormDoesNotResolveNamesTests(unittest.TestCase):
+    def test_validating_a_target_never_asks_dns(self):
+        from app.schemas import ScanExclusionIn, ScanTargetIn
+        boom = AssertionError("form đã hỏi DNS")
+        with mock.patch("socket.getaddrinfo", side_effect=boom), \
+                mock.patch("socket.gethostbyname", side_effect=boom), \
+                mock.patch("socket.gethostbyname_ex", side_effect=boom), \
+                mock.patch("socket.gethostbyaddr", side_effect=boom), \
+                mock.patch("socket.create_connection", side_effect=boom):
+            data = ScanTargetIn(name="A", addresses=["May-Chu.Khong-Co-That.invalid", "10.0.0.0/24", "10.0.1.5-9"])
+            ScanExclusionIn(address="10.0.0.7")
+        self.assertEqual(data.addresses, ["may-chu.khong-co-that.invalid", "10.0.0.0/24", "10.0.1.5-10.0.1.9"])
+
+
+def iso(moment: datetime) -> str:
+    """Dạng form gửi lên: giờ máy chủ tới phút, không kèm múi giờ."""
+    return moment.strftime("%Y-%m-%dT%H:%M")
+
+
+def minute(moment: datetime) -> datetime:
+    return moment.replace(second=0, microsecond=0)
+
+
+class ScanTargetApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix="itam-test-")
+        cls.db_url = os.environ.get("ITAM_TEST_DATABASE_URL") or f"sqlite:///{cls.tmp.name}/test.db"
+        cls.server = Server(cls.db_url, SECRET_KEY)
+        cls.engine = create_engine(cls.db_url)
+        cls.admin = Client(cls.server).login("admin", ADMIN_PASSWORD)
+        cls.users = register_users(cls.server, cls.admin, ("infra", "manager", "helpdesk", "auditor", "enduser"))
+        cls.infra = cls.users["infra"][1]
+        cls.infra_id = cls.users["infra"][0]
+        cls.auditor = cls.users["auditor"][1]
+        # Ba bộ thông tin xác thực tạo qua API thật; tên có đuôi ngẫu nhiên để chạy lại trên cùng database vẫn được
+        suffix = base64.b16encode(os.urandom(3)).decode()
+        cls.creds = {}
+        for key, kind, extra in (
+            ("winrm", "winrm", {"username": "CONGTY\\svc-quet", "password": MARK + "-winrm"}),
+            ("ssh", "ssh", {"username": "itam-scan", "password": MARK + "-ssh"}),
+            ("snmp", "snmp_v2c", {"community": MARK + "-community"}),
+        ):
+            status, data = cls.infra.call("POST", "/api/scan-credentials",
+                                          {"name": f"Bộ {key} {suffix}", "kind": kind, **extra})
+            assert status == 201, (status, data)
+            cls.creds[key] = data
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engine.dispose()
+        cls.server.cleanup()
+        cls.tmp.cleanup()
+
+    # ---------- tiện ích ----------
+
+    def rows(self, sql: str, **params) -> list:
+        with self.engine.connect() as conn:
+            return conn.execute(text(sql), params).all()
+
+    def execute(self, sql: str, **params) -> None:
+        # Thời điểm truyền dạng chuỗi, đúng dạng SQLAlchemy ghi vào SQLite; MySQL cũng nhận dạng này
+        params = {k: v.strftime("%Y-%m-%d %H:%M:%S.000000") if isinstance(v, datetime) else v
+                  for k, v in params.items()}
+        with self.engine.begin() as conn:
+            conn.execute(text(sql), params)
+
+    def unique(self, label: str) -> str:
+        return f"{label} {base64.b16encode(os.urandom(4)).decode()}"
+
+    def unique_ip(self) -> str:
+        a, b, c = os.urandom(3)
+        return f"10.{a}.{b}.{c % 250 + 1}"
+
+    def cred_ids(self, *keys: str) -> list[int]:
+        return [self.creds[k]["id"] for k in keys]
+
+    def body(self, **fields) -> dict:
+        fields.setdefault("name", self.unique("Mục tiêu"))
+        fields.setdefault("addresses", ["192.168.50.0/24"])
+        return fields
+
+    def create(self, **fields) -> dict:
+        status, data = self.infra.call("POST", "/api/scan-targets", self.body(**fields))
+        self.assertEqual(status, 201, data)
+        return data
+
+    def update(self, target: dict, **fields) -> dict:
+        """Gửi lại form của một mục tiêu với vài ô đổi; các ô khác giữ như đang lưu."""
+        schedule = target["schedule"]
+        body = {"name": target["name"], "addresses": target["addresses"],
+                "credential_ids": [c["id"] for c in target["credentials"]],
+                "schedule_kind": schedule["kind"]}
+        if schedule["kind"] == "once":
+            body["run_at"] = schedule["run_at"]
+        elif schedule["kind"] == "interval":
+            body.update(starts_at=schedule["starts_at"], every_minutes=schedule["every_minutes"])
+        elif schedule["kind"] == "weekly":
+            body["weekly"] = [{"weekday": s["weekday"], "at_time": s["at_time"][:5]} for s in schedule["weekly"]]
+        if "schedule_kind" in fields:  # đổi kiểu lịch: bỏ các ô của kiểu cũ
+            for key in ("run_at", "starts_at", "every_minutes", "weekly"):
+                body.pop(key, None)
+        body.update(fields)
+        status, data = self.infra.call("PUT", f"/api/scan-targets/{target['id']}", body)
+        self.assertEqual(status, 200, data)
+        return data
+
+    def get(self, target_id: int, client: Client | None = None) -> dict:
+        status, data = (client or self.infra).call("GET", f"/api/scan-targets/{target_id}")
+        self.assertEqual(status, 200, data)
+        return data
+
+    def assert_field_error(self, response, field: str, *words: str, status: int = 422) -> str:
+        """Lỗi gắn đúng ô `field`, câu tiếng Việt có các chữ `words`. Nhận cả hai dạng detail."""
+        code, data = response
+        self.assertEqual(code, status, data)
+        detail = data["detail"]
+        if isinstance(detail, dict):
+            self.assertEqual(detail.get("field"), field, detail)
+            message = detail["message"]
+        else:
+            mine = [e for e in detail if e["loc"][-1] == field]
+            self.assertEqual(len(mine), 1, detail)
+            self.assertEqual(len(detail), 1, detail)  # không lỗi nào khác đi kèm
+            self.assertNotIn("input", mine[0])
+            message = mine[0]["msg"].removeprefix("Value error, ")
+        for word in words:
+            self.assertIn(word, message)
+        return message
+
+    def schedule_rows(self, target_id: int) -> dict:
+        return {
+            "once": self.rows("SELECT run_at FROM scan_schedule_once WHERE target_id = :id", id=target_id),
+            "interval": self.rows("SELECT starts_at, every_minutes FROM scan_schedule_interval WHERE target_id = :id",
+                                  id=target_id),
+            "weekly": self.rows("SELECT weekday FROM scan_schedule_weekly WHERE target_id = :id ORDER BY weekday, at_time",
+                                id=target_id),
+        }
+
+    def positions(self, target_id: int) -> list[tuple]:
+        return [tuple(r) for r in self.rows(
+            "SELECT position, credential_id FROM scan_target_credential WHERE target_id = :id ORDER BY position",
+            id=target_id)]
+
+    def audit(self, object_type: str, object_id: int) -> list[dict]:
+        """Các dòng nhật ký của một đối tượng, cũ trước, đọc thẳng từ database."""
+        logs = self.rows("SELECT id, action, actor_id, actor_ip, created_at FROM audit_log "
+                         "WHERE object_type = :t AND object_id = :id ORDER BY id", t=object_type, id=object_id)
+        result = []
+        for log_id, action, actor_id, actor_ip, created_at in logs:
+            changes = self.rows("SELECT field, old_value, new_value FROM audit_log_change "
+                                "WHERE audit_log_id = :id", id=log_id)
+            result.append({"action": action, "actor_id": actor_id, "actor_ip": actor_ip, "created_at": created_at,
+                           "changes": {field: (old, new) for field, old, new in changes}})
+        return result
+
+    def audit_count(self) -> int:
+        return self.rows("SELECT COUNT(*) FROM audit_log")[0][0]
+
+    # ---------- địa chỉ ----------
+
+    def test_addresses_are_normalized_and_read_back(self):
+        target = self.create(addresses=[" 192.168.7.10/24 ", "10.20.0.5-9", "10.20.0.1", "May-In.CongTy.local",
+                                        "192.168.7.0/24", "", "10.20.0.1"])
+        expected = ["10.20.0.1", "10.20.0.5-10.20.0.9", "192.168.7.0/24", "may-in.congty.local"]
+        self.assertEqual(target["addresses"], expected)
+        self.assertEqual(target["address_count"], 1 + 5 + 254 + 1)
+        self.assertEqual(self.get(target["id"])["addresses"], expected)
+        status, listed = self.infra.call("GET", "/api/scan-targets")
+        self.assertEqual(status, 200)
+        self.assertEqual([t for t in listed if t["id"] == target["id"]][0]["addresses"], expected)
+        stored = {r[0] for r in self.rows("SELECT address FROM scan_target_address WHERE target_id = :id",
+                                          id=target["id"])}
+        self.assertEqual(stored, set(expected))
+
+        # Bớt một dòng, thêm một dòng, giữ hai dòng
+        changed = self.update(target, addresses=["192.168.7.0/24", "10.20.0.1", "172.16.5.9"])
+        self.assertEqual(changed["addresses"], ["10.20.0.1", "172.16.5.9", "192.168.7.0/24"])
+        stored = {r[0] for r in self.rows("SELECT address FROM scan_target_address WHERE target_id = :id",
+                                          id=target["id"])}
+        self.assertEqual(stored, {"10.20.0.1", "172.16.5.9", "192.168.7.0/24"})
+
+    def test_unresolvable_hostname_is_accepted_without_dns(self):
+        target = self.create(addresses=["khong-co-may-nay.invalid"])
+        self.assertEqual(target["addresses"], ["khong-co-may-nay.invalid"])
+        self.assertEqual(target["address_count"], 1)
+
+    def test_bad_addresses_are_rejected_at_the_address_field(self):
+        post = lambda addresses: self.infra.call("POST", "/api/scan-targets", self.body(addresses=addresses))
+        self.assert_field_error(post(["192.168.1.0/33"]), "addresses", "«192.168.1.0/33»", "CIDR")
+        self.assert_field_error(post(["10.0.0.9-10.0.0.1"]), "addresses", "đầu dải phải nhỏ hơn")
+        self.assert_field_error(post(["1.2.3"]), "addresses", "«1.2.3»", "IPv4")
+        self.assert_field_error(post(["fe80::1"]), "addresses", "IPv6")
+        self.assert_field_error(post(["10.0.0.1 10.0.0.2"]), "addresses", "khoảng trắng")
+        self.assert_field_error(post(["224.0.0.5"]), "addresses", "multicast")
+        self.assert_field_error(post(["ten_may!sai"]), "addresses", "không đúng dạng")
+        # Một dòng đúng không cứu được dòng sai; mọi dòng sai đều được nêu
+        message = self.assert_field_error(post(["10.0.0.1", "300.1.1.1", "a b"]), "addresses")
+        self.assertIn("«300.1.1.1»", message)
+        self.assertIn("«a b»", message)
+        self.assert_field_error(post([]), "addresses", "Chưa nhập địa chỉ nào")
+        self.assert_field_error(post(["", "   "]), "addresses", "Chưa nhập địa chỉ nào")
+        status, data = self.infra.call("POST", "/api/scan-targets", {"name": self.unique("Thiếu")})
+        self.assertEqual((status, data["detail"][0]["type"], data["detail"][0]["loc"][-1]), (422, "missing", "addresses"))
+
+    def test_address_limit(self):
+        post = lambda addresses: self.infra.call("POST", "/api/scan-targets", self.body(addresses=addresses))
+        self.assert_field_error(post(["10.0.0.0/8"]), "addresses", "quá nhiều địa chỉ", "4096")
+        # /20 là 4094 địa chỉ; thêm 2 là vừa đủ 4096, thêm 3 là vượt
+        status, data = post(["10.64.0.0/20", "10.200.0.1", "10.200.0.2"])
+        self.assertEqual(status, 201, data)
+        self.assertEqual(data["address_count"], 4096)
+        self.assert_field_error(post(["10.64.0.0/20", "10.200.0.1-3"]), "addresses", "quá nhiều địa chỉ")
+        # Địa chỉ lặp giữa các dòng chỉ đếm một lần
+        status, data = post(["10.64.0.0/20", "10.64.0.0/21", "10.64.1.1-200", "10.200.0.1", "10.200.0.2"])
+        self.assertEqual((status, data.get("address_count")), (201, 4096), data)
+
+    # ---------- tên ----------
+
+    def test_duplicate_name_is_rejected_at_the_name_field(self):
+        first = self.create(name=self.unique("Văn phòng"))
+        dup = self.infra.call("POST", "/api/scan-targets", self.body(name=first["name"].upper()))
+        self.assert_field_error(dup, "name", "Đã có mục tiêu quét tên", status=409)
+        other = self.create()
+        status, data = self.infra.call("PUT", f"/api/scan-targets/{other['id']}",
+                                       self.body(name=first["name"].lower()))
+        self.assert_field_error((status, data), "name", "Đã có mục tiêu quét tên", status=409)
+        self.assertEqual(self.get(other["id"])["name"], other["name"])
+        # Lưu lại chính nó với tên cũ thì được
+        self.assertEqual(self.update(first)["name"], first["name"])
+
+    def test_name_is_required(self):
+        status, data = self.infra.call("POST", "/api/scan-targets", {"name": "  ", "addresses": ["10.0.0.1"]})
+        self.assertEqual(status, 422)
+        self.assertEqual(data["detail"][0]["loc"][-1], "name")
+
+    # ---------- bộ thông tin xác thực và thứ tự ----------
+
+    def test_credential_order_is_kept_and_can_change(self):
+        w, s, n = self.cred_ids("winrm", "ssh", "snmp")
+        target = self.create(credential_ids=[w, s, n])
+        self.assertEqual([c["id"] for c in target["credentials"]], [w, s, n])
+        self.assertEqual(self.positions(target["id"]), [(1, w), (2, s), (3, n)])
+        # Chỉ có id, tên, loại
+        self.assertEqual(target["credentials"][0],
+                         {"id": w, "name": self.creds["winrm"]["name"], "kind": "winrm"})
+
+        steps = [
+            [n, w, s],   # xoay vòng
+            [w, n, s],   # đổi chỗ hai bộ đầu
+            [s, n, w],   # đảo ngược
+            [s, w],      # bỏ một bộ ở giữa
+            [w, s],      # đổi chỗ hai bộ còn lại
+            [n, w, s],   # thêm lại vào đầu
+            [n],         # chỉ còn một
+            [],          # không gắn bộ nào
+            [s, n],      # gắn lại
+        ]
+        for ids in steps:
+            with self.subTest(ids=ids):
+                target = self.update(target, credential_ids=ids)
+                self.assertEqual([c["id"] for c in target["credentials"]], ids)
+                self.assertEqual([c["id"] for c in self.get(target["id"])["credentials"]], ids)
+                self.assertEqual(self.positions(target["id"]), list(enumerate(ids, start=1)))
+
+    def test_same_credential_twice_or_missing_is_rejected(self):
+        w = self.creds["winrm"]["id"]
+        twice = self.infra.call("POST", "/api/scan-targets", self.body(credential_ids=[w, w]))
+        self.assert_field_error(twice, "credential_ids", "chỉ gắn một lần")
+        missing = self.infra.call("POST", "/api/scan-targets", self.body(credential_ids=[w, 99999999]))
+        self.assert_field_error(missing, "credential_ids", "không còn tồn tại")
+
+    def test_credential_in_use_cannot_be_deleted_until_detached(self):
+        status, cred = self.infra.call("POST", "/api/scan-credentials", {
+            "name": self.unique("Bộ sẽ xóa"), "kind": "snmp_v2c", "community": MARK + "-xoa"})
+        self.assertEqual(status, 201, cred)
+        first = self.create(name=self.unique("A dùng bộ"), credential_ids=[self.creds["ssh"]["id"], cred["id"]])
+        second = self.create(name=self.unique("B dùng bộ"), credential_ids=[cred["id"]])
+
+        status, listed = self.infra.call("GET", "/api/scan-credentials")
+        mine = [c for c in listed if c["id"] == cred["id"]][0]
+        self.assertEqual(mine["targets"], sorted([first["name"], second["name"]]))
+
+        status, data = self.infra.call("DELETE", f"/api/scan-credentials/{cred['id']}")
+        self.assertEqual(status, 409, data)
+        self.assertIn(first["name"], data["detail"])
+        self.assertIn(second["name"], data["detail"])
+
+        self.update(first, credential_ids=[self.creds["ssh"]["id"]])
+        status, data = self.infra.call("DELETE", f"/api/scan-credentials/{cred['id']}")
+        self.assertEqual(status, 409, data)
+        self.assertNotIn(first["name"], data["detail"])
+        self.assertIn(second["name"], data["detail"])
+
+        self.update(second, credential_ids=[])
+        status, data = self.infra.call("DELETE", f"/api/scan-credentials/{cred['id']}")
+        self.assertEqual(status, 204, data)
+
+    def test_credential_options_show_only_id_name_kind_and_write_no_view_row(self):
+        before = self.audit_count()
+        status, options = self.infra.call("GET", "/api/scan-targets/credential-options")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.audit_count(), before)
+        ids = {o["id"] for o in options}
+        self.assertTrue(set(self.cred_ids("winrm", "ssh", "snmp")) <= ids)
+        for option in options:
+            self.assertEqual(set(option), {"id", "name", "kind"})
+
+    # ---------- lịch ----------
+
+    def test_each_schedule_kind_round_trips(self):
+        soon = minute(datetime.now() + timedelta(days=3))
+        day = (datetime.now() + timedelta(days=3)).weekday()
+
+        none = self.create()
+        self.assertEqual(none["schedule"], {"kind": "none", "run_at": None, "starts_at": None,
+                                            "every_minutes": None, "weekly": []})
+        self.assertEqual((none["schedule_text"], none["next_run_at"]), ("Không có lịch", None))
+        self.assertEqual(self.schedule_rows(none["id"]), {"once": [], "interval": [], "weekly": []})
+
+        once = self.create(schedule_kind="once", run_at=iso(soon))
+        self.assertEqual(once["schedule"]["kind"], "once")
+        self.assertEqual(datetime.fromisoformat(once["schedule"]["run_at"]), soon)
+        self.assertEqual(datetime.fromisoformat(once["next_run_at"]), soon)
+        self.assertIn(soon.strftime("%H:%M ngày %d/%m/%Y"), once["schedule_text"])
+
+        interval = self.create(schedule_kind="interval", starts_at=iso(soon), every_minutes=360)
+        self.assertEqual(interval["schedule"]["every_minutes"], 360)
+        self.assertEqual(datetime.fromisoformat(interval["schedule"]["starts_at"]), soon)
+        self.assertEqual(datetime.fromisoformat(interval["next_run_at"]), soon)
+        self.assertTrue(interval["schedule_text"].startswith("Mỗi 6 giờ"))
+
+        weekly = self.create(schedule_kind="weekly", weekly=[
+            {"weekday": day, "at_time": "03:17"}, {"weekday": (day + 1) % 7, "at_time": "23:30"},
+            {"weekday": day, "at_time": "03:17"}])  # cặp lặp chỉ lưu một lần
+        self.assertEqual(weekly["schedule"]["weekly"], sorted(
+            [{"weekday": day, "at_time": "03:17:00"}, {"weekday": (day + 1) % 7, "at_time": "23:30:00"}],
+            key=lambda slot: slot["weekday"]))
+        self.assertEqual(datetime.fromisoformat(weekly["next_run_at"]),
+                         minute(datetime.now() + timedelta(days=3)).replace(hour=3, minute=17))
+        self.assertTrue(weekly["schedule_text"].startswith("Hằng tuần: "))
+
+        # Đọc lại qua chi tiết và danh sách ra đúng như lúc tạo
+        status, listed = self.infra.call("GET", "/api/scan-targets")
+        by_id = {t["id"]: t for t in listed}
+        for target in (none, once, interval, weekly):
+            self.assertEqual(self.get(target["id"])["schedule"], target["schedule"])
+            self.assertEqual(by_id[target["id"]]["schedule"], target["schedule"])
+
+        # Mỗi mục tiêu chỉ có dòng ở đúng bảng của kiểu lịch của nó
+        self.assertEqual([len(v) for v in self.schedule_rows(once["id"]).values()], [1, 0, 0])
+        self.assertEqual([len(v) for v in self.schedule_rows(interval["id"]).values()], [0, 1, 0])
+        self.assertEqual([len(v) for v in self.schedule_rows(weekly["id"]).values()], [0, 0, 2])
+
+    def test_changing_schedule_kind_removes_the_old_rows(self):
+        soon = minute(datetime.now() + timedelta(days=2))
+        target = self.create(schedule_kind="weekly", weekly=[{"weekday": d, "at_time": "02:00"} for d in range(5)])
+        counts = lambda: [len(v) for v in self.schedule_rows(target["id"]).values()]
+        self.assertEqual(counts(), [0, 0, 5])
+
+        target = self.update(target, schedule_kind="interval", starts_at=iso(soon), every_minutes=90)
+        self.assertEqual((target["schedule"]["kind"], counts()), ("interval", [0, 1, 0]))
+        target = self.update(target, every_minutes=1440)  # sửa tại chỗ
+        self.assertEqual((target["schedule"]["every_minutes"], counts()), (1440, [0, 1, 0]))
+
+        target = self.update(target, schedule_kind="once", run_at=iso(soon))
+        self.assertEqual((target["schedule"]["kind"], counts()), ("once", [1, 0, 0]))
+        later = soon + timedelta(hours=5)
+        target = self.update(target, run_at=iso(later))  # sửa tại chỗ
+        self.assertEqual(datetime.fromisoformat(target["schedule"]["run_at"]), later)
+        self.assertEqual(counts(), [1, 0, 0])
+
+        target = self.update(target, schedule_kind="weekly",
+                             weekly=[{"weekday": 0, "at_time": "02:00"}, {"weekday": 6, "at_time": "22:45"}])
+        self.assertEqual((target["schedule"]["kind"], counts()), ("weekly", [0, 0, 2]))
+        # Giữ một cặp, bỏ một cặp, thêm hai cặp (một cặp cùng ngày khác giờ)
+        target = self.update(target, weekly=[{"weekday": 0, "at_time": "02:00"}, {"weekday": 0, "at_time": "14:00"},
+                                             {"weekday": 3, "at_time": "02:00"}])
+        self.assertEqual(target["schedule"]["weekly"], [
+            {"weekday": 0, "at_time": "02:00:00"}, {"weekday": 0, "at_time": "14:00:00"},
+            {"weekday": 3, "at_time": "02:00:00"}])
+        self.assertEqual(counts(), [0, 0, 3])
+
+        target = self.update(target, schedule_kind="none")
+        self.assertEqual((target["schedule"]["kind"], target["next_run_at"], counts()), ("none", None, [0, 0, 0]))
+
+    def test_schedule_must_be_exactly_one_kind(self):
+        soon = iso(datetime.now() + timedelta(days=2))
+        post = lambda **fields: self.infra.call("POST", "/api/scan-targets", self.body(**fields))
+        slot = [{"weekday": 0, "at_time": "02:00"}]
+
+        # Hai kiểu lịch cùng lúc: từ chối tại ô của kiểu thừa
+        self.assert_field_error(post(schedule_kind="once", run_at=soon, every_minutes=60),
+                                "every_minutes", "chỉ có một kiểu lịch", "chạy một lần")
+        self.assert_field_error(post(schedule_kind="once", run_at=soon, weekly=slot),
+                                "weekly", "chỉ có một kiểu lịch")
+        self.assert_field_error(post(schedule_kind="interval", starts_at=soon, every_minutes=60, run_at=soon),
+                                "run_at", "chỉ có một kiểu lịch", "lặp theo chu kỳ")
+        self.assert_field_error(post(schedule_kind="weekly", weekly=slot, starts_at=soon),
+                                "starts_at", "chỉ có một kiểu lịch", "theo tuần")
+        self.assert_field_error(post(schedule_kind="none", run_at=soon), "run_at", "không có lịch")
+        self.assert_field_error(post(run_at=soon), "run_at", "chỉ có một kiểu lịch")  # không nêu kiểu = không lịch
+
+        # Thiếu ô của kiểu đã chọn
+        self.assert_field_error(post(schedule_kind="once"), "run_at", "Chưa nhập ngày và giờ chạy")
+        self.assert_field_error(post(schedule_kind="interval", every_minutes=60), "starts_at", "Chưa nhập")
+        self.assert_field_error(post(schedule_kind="interval", starts_at=soon), "every_minutes", "Chưa nhập chu kỳ")
+        self.assert_field_error(post(schedule_kind="weekly"), "weekly", "ít nhất một ngày")
+        self.assert_field_error(post(schedule_kind="weekly", weekly=[]), "weekly", "ít nhất một ngày")
+
+        # Giá trị sai
+        self.assert_field_error(post(schedule_kind="interval", starts_at=soon, every_minutes=4),
+                                "every_minutes", "ngắn nhất là 5 phút")
+        self.assert_field_error(post(schedule_kind="interval", starts_at=soon, every_minutes=600000),
+                                "every_minutes", "dài nhất là 365 ngày")
+        self.assert_field_error(post(schedule_kind="weekly", weekly=[{"weekday": 7, "at_time": "02:00"}]),
+                                "weekly", "từ 0 (thứ Hai) đến 6 (Chủ nhật)")
+        self.assert_field_error(post(schedule_kind="weekly", weekly=[{"weekday": 1, "at_time": "25:00"}]),
+                                "weekly", "HH:MM")
+        self.assert_field_error(post(schedule_kind="weekly", weekly=[{"weekday": 1}]), "weekly", "HH:MM")
+        status, data = post(schedule_kind="once", run_at=soon + ":00+07:00")  # không nhận giờ kèm múi giờ
+        self.assertEqual((status, data["detail"][0]["loc"][-1]), (422, "run_at"), data)
+        status, data = post(schedule_kind="hằng tháng")
+        self.assertEqual((status, data["detail"][0]["loc"][-1]), (422, "schedule_kind"), data)
+
+    def test_once_in_the_past_is_rejected_only_when_newly_set(self):
+        past = iso(datetime.now() - timedelta(hours=2))
+        self.assert_field_error(
+            self.infra.call("POST", "/api/scan-targets", self.body(schedule_kind="once", run_at=past)),
+            "run_at", "đã qua")
+        target = self.create(schedule_kind="once", run_at=iso(datetime.now() + timedelta(days=1)))
+        status, data = self.infra.call("PUT", f"/api/scan-targets/{target['id']}",
+                                       self.body(name=target["name"], schedule_kind="once", run_at=past))
+        self.assert_field_error((status, data), "run_at", "đã qua")
+
+        # Giờ hẹn đã qua từ lâu (đặt bằng script): vẫn sửa được tên và địa chỉ khi giữ nguyên giờ đó
+        old = minute(datetime.now() - timedelta(days=30))
+        self.execute("UPDATE scan_schedule_once SET run_at = :at WHERE target_id = :id", at=old, id=target["id"])
+        stale = self.get(target["id"])
+        self.assertIsNone(stale["next_run_at"])
+        renamed = self.update(stale, name=self.unique("Đổi tên"), addresses=["10.9.9.9"])
+        self.assertEqual(datetime.fromisoformat(renamed["schedule"]["run_at"]), old)
+        self.assertEqual(renamed["addresses"], ["10.9.9.9"])
+
+    # ---------- bật / tắt, xóa, phiên quét ----------
+
+    def test_disable_and_enable(self):
+        target = self.create(schedule_kind="interval", starts_at=iso(datetime.now() + timedelta(days=1)),
+                             every_minutes=60)
+        self.assertTrue(target["enabled"])
+        self.assertIsNotNone(target["next_run_at"])
+        status, off = self.infra.call("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": False})
+        self.assertEqual((status, off["enabled"], off["next_run_at"]), (200, False, None))
+        self.assertEqual(off["schedule"], target["schedule"])  # tắt không xóa lịch
+        # Sửa form khi đang tắt không tự bật lại
+        self.assertFalse(self.update(off, name=self.unique("Vẫn tắt"))["enabled"])
+        status, on = self.infra.call("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": True})
+        self.assertEqual((status, on["enabled"], on["next_run_at"]), (200, True, target["next_run_at"]))
+        status, data = self.infra.call("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": "có"})
+        self.assertEqual(status, 422, data)
+
+        actions = [(row["action"], row["changes"]) for row in self.audit("scan_target", target["id"])]
+        self.assertEqual(actions[1], ("update", {"enabled": ("bật", "tắt")}))
+        self.assertEqual(actions[-1], ("update", {"enabled": ("tắt", "bật")}))
+
+    def test_target_with_runs_cannot_be_deleted_only_disabled(self):
+        target = self.create(credential_ids=self.cred_ids("ssh"), schedule_kind="interval",
+                             starts_at="2020-01-01T00:00", every_minutes=60)
+        due = datetime.fromisoformat(target["next_run_at"])
+        now = minute(datetime.now())
+        # Một phiên theo lịch, chèn thẳng vào database (NV-1.1.3 chưa có)
+        self.execute("INSERT INTO scan_run (target_id, scheduled_for, requested_by_id, started_at, address_count, "
+                     "heartbeat_at) VALUES (:t, :due, NULL, :now, 254, :now)", t=target["id"], due=due, now=now)
+
+        # Lần chạy kế tiếp tính từ phiên theo lịch gần nhất: điểm vừa chạy không được chạy lại
+        self.assertEqual(datetime.fromisoformat(self.get(target["id"])["next_run_at"]), due + timedelta(hours=1))
+
+        status, data = self.infra.call("DELETE", f"/api/scan-targets/{target['id']}")
+        self.assertEqual(status, 409, data)
+        self.assertIn("đã có phiên quét", data["detail"])
+        self.assertIn(target["name"], data["detail"])
+        self.assertEqual(self.get(target["id"])["name"], target["name"])
+        self.assertEqual(self.audit("scan_target", target["id"])[-1]["action"], "create")  # không có dòng delete
+
+        status, off = self.infra.call("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": False})
+        self.assertEqual((status, off["enabled"], off["next_run_at"]), (200, False, None))
+
+    def test_delete_removes_child_rows_and_keeps_the_name_in_the_log(self):
+        target = self.create(addresses=["10.30.0.0/28", "may-a.congty.local"], credential_ids=self.cred_ids("winrm", "snmp"),
+                             schedule_kind="weekly", weekly=[{"weekday": 2, "at_time": "01:00"}])
+        status, data = self.infra.call("DELETE", f"/api/scan-targets/{target['id']}")
+        self.assertEqual(status, 204, data)
+        self.assertEqual(self.infra.call("GET", f"/api/scan-targets/{target['id']}")[0], 404)
+        for table in ("scan_target_address", "scan_target_credential", "scan_schedule_once",
+                      "scan_schedule_interval", "scan_schedule_weekly"):
+            self.assertEqual(self.rows(f"SELECT COUNT(*) FROM {table} WHERE target_id = :id", id=target["id"])[0][0], 0)
+        # Bộ thông tin xác thực không bị xóa theo
+        self.assertEqual(self.infra.call("GET", f"/api/scan-credentials/{self.creds['winrm']['id']}")[0], 200)
+        last = self.audit("scan_target", target["id"])[-1]
+        self.assertEqual((last["action"], last["changes"]), ("delete", {"name": (target["name"], None)}))
+        # id của mục tiêu đã xóa không được cấp lại
+        self.assertGreater(self.create()["id"], target["id"])
+
+    def test_missing_target_is_404(self):
+        for method, path, body in (
+            ("GET", "/api/scan-targets/99999999", None),
+            ("PUT", "/api/scan-targets/99999999", self.body()),
+            ("PUT", "/api/scan-targets/99999999/enabled", {"enabled": False}),
+            ("DELETE", "/api/scan-targets/99999999", None),
+            ("DELETE", "/api/scan-exclusions/99999999", None),
+        ):
+            status, data = self.infra.call(method, path, body)
+            self.assertEqual(status, 404, (method, path, data))
+            self.assertIn("Không tìm thấy", data["detail"])
+
+    # ---------- danh sách loại trừ ----------
+
+    def test_exclusions_accept_ip_cidr_and_range_but_not_hostnames(self):
+        a, b, _ = os.urandom(3)
+        post = lambda **body: self.infra.call("POST", "/api/scan-exclusions", body)
+        status, single = post(address=f" 10.{a}.{b}.201 ", note=" Máy chủ kế toán ")
+        self.assertEqual((status, single["address"], single["note"]), (201, f"10.{a}.{b}.201", "Máy chủ kế toán"))
+        status, cidr = post(address=f"10.{a}.{b}.77/26")
+        self.assertEqual((status, cidr["address"], cidr["note"]), (201, f"10.{a}.{b}.64/26", None))
+        status, span = post(address=f"10.{a}.{b}.10-20")
+        self.assertEqual((status, span["address"]), (201, f"10.{a}.{b}.10-10.{a}.{b}.20"))
+
+        self.assert_field_error(post(address="may-in.congty.local"), "address", "không nhận tên máy")
+        self.assert_field_error(post(address="mayin"), "address", "không nhận tên máy")
+        self.assert_field_error(post(address="10.0.0.300"), "address", "IPv4")
+        self.assert_field_error(post(address=f"10.{a}.{b}.64/26"), "address", "đã có trong danh sách loại trừ", status=409)
+        self.assert_field_error(post(address=f"10.{a}.{b}.100/26"), "address", "đã có trong danh sách loại trừ", status=409)
+        status, data = post(address="")
+        self.assertEqual((status, data["detail"][0]["loc"][-1]), (422, "address"))
+
+        status, listed = self.infra.call("GET", "/api/scan-exclusions")
+        mine = [x["address"] for x in listed if x["id"] in (single["id"], cidr["id"], span["id"])]
+        self.assertEqual(mine, [span["address"], cidr["address"], single["address"]])  # theo địa chỉ đầu
+
+        created = self.audit("scan_exclusion", single["id"])
+        self.assertEqual(len(created), 1)
+        self.assertEqual((created[0]["action"], created[0]["actor_id"], created[0]["actor_ip"]),
+                         ("create", self.infra_id, "127.0.0.1"))
+        self.assertEqual(created[0]["changes"], {"name": (None, single["address"]), "note": (None, "Máy chủ kế toán")})
+        self.assertEqual(self.audit("scan_exclusion", cidr["id"])[0]["changes"], {"name": (None, cidr["address"])})
+
+        status, _ = self.infra.call("DELETE", f"/api/scan-exclusions/{single['id']}")
+        self.assertEqual(status, 204)
+        status, listed = self.infra.call("GET", "/api/scan-exclusions")
+        self.assertNotIn(single["id"], [x["id"] for x in listed])
+        last = self.audit("scan_exclusion", single["id"])[-1]
+        self.assertEqual((last["action"], last["changes"]), ("delete", {"name": (single["address"], None)}))
+
+    # ---------- nhật ký kiểm toán ----------
+
+    def test_every_write_adds_the_right_audit_rows(self):
+        w, s, n = self.creds["winrm"], self.creds["ssh"], self.creds["snmp"]
+        soon = minute(datetime.now() + timedelta(days=2))
+        started = datetime.now().replace(microsecond=0)
+        target = self.create(addresses=["10.40.0.0/24", "10.40.1.5"], credential_ids=[w["id"], s["id"]])
+        log = self.audit("scan_target", target["id"])
+        self.assertEqual(len(log), 1)
+        self.assertEqual((log[0]["action"], log[0]["actor_id"], log[0]["actor_ip"]), ("create", self.infra_id, "127.0.0.1"))
+        created_at = log[0]["created_at"]
+        created_at = datetime.fromisoformat(created_at) if isinstance(created_at, str) else created_at
+        self.assertLess(abs(created_at - started), timedelta(seconds=30))  # giờ máy chủ, không phải UTC
+        self.assertEqual(log[0]["changes"], {
+            "name": (None, target["name"]), "enabled": (None, "bật"),
+            "addresses": (None, "2 dòng: 10.40.0.0/24, 10.40.1.5"),
+            "credentials": (None, f"1. {w['name']}, 2. {s['name']}"),
+        })  # không có lịch thì không có dòng schedule
+
+        # Lưu lại không đổi gì: không thêm dòng nhật ký
+        target = self.update(target)
+        self.assertEqual(len(self.audit("scan_target", target["id"])), 1)
+
+        # Mỗi thứ đổi một dòng thay đổi
+        new_name = self.unique("Tên mới")
+        target = self.update(target, name=new_name)
+        self.assertEqual(self.audit("scan_target", target["id"])[-1]["changes"], {"name": (log[0]["changes"]["name"][1], new_name)})
+
+        target = self.update(target, addresses=["10.40.0.0/24"])
+        self.assertEqual(self.audit("scan_target", target["id"])[-1]["changes"],
+                         {"addresses": ("2 dòng: 10.40.0.0/24, 10.40.1.5", "1 dòng: 10.40.0.0/24")})
+
+        target = self.update(target, credential_ids=[s["id"], w["id"], n["id"]])  # đổi thứ tự và thêm một bộ
+        self.assertEqual(self.audit("scan_target", target["id"])[-1]["changes"], {"credentials": (
+            f"1. {w['name']}, 2. {s['name']}", f"1. {s['name']}, 2. {w['name']}, 3. {n['name']}")})
+
+        target = self.update(target, schedule_kind="interval", starts_at=iso(soon), every_minutes=120)
+        text_interval = f"Mỗi 2 giờ, tính từ {soon.strftime('%H:%M ngày %d/%m/%Y')}"
+        self.assertEqual(self.audit("scan_target", target["id"])[-1]["changes"], {"schedule": (None, text_interval)})
+
+        target = self.update(target, schedule_kind="weekly", weekly=[{"weekday": 5, "at_time": "14:00"}],
+                             credential_ids=[])
+        last = self.audit("scan_target", target["id"])[-1]
+        self.assertEqual(last["action"], "update")
+        self.assertEqual(last["changes"], {
+            "schedule": (text_interval, "Hằng tuần: T7 lúc 14:00"),
+            "credentials": (f"1. {s['name']}, 2. {w['name']}, 3. {n['name']}", None),
+        })
+
+        target = self.update(target, schedule_kind="none")
+        self.assertEqual(self.audit("scan_target", target["id"])[-1]["changes"],
+                         {"schedule": ("Hằng tuần: T7 lúc 14:00", None)})
+        self.assertEqual([row["action"] for row in self.audit("scan_target", target["id"])],
+                         ["create"] + ["update"] * 6)
+
+    def test_long_lists_are_cut_to_the_column_but_still_compared_in_full(self):
+        addresses = [f"10.50.{i}.0/28" for i in range(40)]  # viết ra dài hơn 255 ký tự
+        target = self.create(addresses=addresses)
+        (old, new), = [row["changes"]["addresses"] for row in self.audit("scan_target", target["id"])]
+        self.assertEqual((old, len(new), new[-1]), (None, 255, "…"))
+        self.assertTrue(new.startswith("40 dòng: 10.50.0.0/28, 10.50.1.0/28"))
+
+        # Chỉ đổi dòng cuối: hai chuỗi giống hệt nhau trong 255 ký tự đầu, vẫn phải có dòng nhật ký
+        target = self.update(target, addresses=addresses[:-1] + ["10.50.39.16/28"])
+        log = self.audit("scan_target", target["id"])
+        self.assertEqual([row["action"] for row in log], ["create", "update"])
+        old, new = log[1]["changes"]["addresses"]
+        self.assertEqual((len(old), len(new), old[-1], new[-1]), (255, 255, "…", "…"))
+
+    # ---------- phân quyền ----------
+
+    def test_auditor_reads_but_cannot_write_or_see_credentials(self):
+        target = self.create(credential_ids=self.cred_ids("winrm", "ssh"), schedule_kind="weekly",
+                             weekly=[{"weekday": 1, "at_time": "02:00"}])
+        status, exclusion = self.infra.call("POST", "/api/scan-exclusions", {"address": self.unique_ip()})
+        self.assertEqual(status, 201, exclusion)
+        before = self.audit_count()
+
+        status, listed = self.auditor.call("GET", "/api/scan-targets")
+        self.assertEqual(status, 200)
+        seen = self.get(target["id"], self.auditor)
+        self.assertEqual(seen, [t for t in listed if t["id"] == target["id"]][0])
+        self.assertEqual(seen["addresses"], target["addresses"])
+        self.assertEqual(seen["schedule"], target["schedule"])
+        for cred in seen["credentials"]:  # chỉ id, tên, loại; không tài khoản, không bí mật
+            self.assertEqual(set(cred), {"id", "name", "kind"})
+        status, exclusions = self.auditor.call("GET", "/api/scan-exclusions")
+        self.assertEqual(status, 200)
+        self.assertIn(exclusion["id"], [x["id"] for x in exclusions])
+
+        cred_id = self.creds["winrm"]["id"]
+        refused = (
+            ("POST", "/api/scan-targets", self.body()),
+            ("PUT", f"/api/scan-targets/{target['id']}", self.body(name=target["name"])),
+            ("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": False}),
+            ("DELETE", f"/api/scan-targets/{target['id']}", None),
+            ("POST", "/api/scan-exclusions", {"address": self.unique_ip()}),
+            ("DELETE", f"/api/scan-exclusions/{exclusion['id']}", None),
+            ("GET", "/api/scan-targets/credential-options", None),
+            ("GET", "/api/scan-credentials", None),
+            ("GET", f"/api/scan-credentials/{cred_id}", None),
+            ("GET", "/api/scan-credentials/audit-log", None),
+            ("PUT", f"/api/scan-credentials/{cred_id}", {"name": "x", "kind": "winrm", "username": "u"}),
+            ("DELETE", f"/api/scan-credentials/{cred_id}", None),
+        )
+        for method, path, body in refused:
+            status, data = self.auditor.call(method, path, body)
+            self.assertEqual(status, 403, (method, path, data))
+            self.assertEqual(data["detail"], "Tài khoản của bạn không có quyền làm thao tác này.")
+        self.assertEqual(self.audit_count(), before)  # lần bị từ chối không ghi gì, kể cả dòng "view"
+        self.assertEqual(self.get(target["id"]), target)  # không gì bị đổi
+
+    def test_other_roles_are_refused_for_reads_and_writes(self):
+        target = self.create()
+        status, exclusion = self.infra.call("POST", "/api/scan-exclusions", {"address": self.unique_ip()})
+        self.assertEqual(status, 201, exclusion)
+        before = self.audit_count()
+        calls = (
+            ("GET", "/api/scan-targets", None),
+            ("GET", f"/api/scan-targets/{target['id']}", None),
+            ("GET", "/api/scan-targets/credential-options", None),
+            ("GET", "/api/scan-exclusions", None),
+            ("POST", "/api/scan-targets", self.body()),
+            ("PUT", f"/api/scan-targets/{target['id']}", self.body(name=target["name"])),
+            ("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": False}),
+            ("DELETE", f"/api/scan-targets/{target['id']}", None),
+            ("POST", "/api/scan-exclusions", {"address": self.unique_ip()}),
+            ("DELETE", f"/api/scan-exclusions/{exclusion['id']}", None),
+        )
+        for role in ("manager", "helpdesk", "enduser"):
+            client = self.users[role][1]
+            for method, path, body in calls:
+                status, data = client.call(method, path, body)
+                self.assertEqual(status, 403, (role, method, path, data))
+        anonymous = Client(self.server)
+        for method, path, body in calls:
+            status, data = anonymous.call(method, path, body)
+            self.assertEqual(status, 401, (method, path, data))
+        self.assertEqual(self.audit_count(), before)
+        self.assertEqual(self.get(target["id"]), target)
+
+    def test_admin_and_infra_can_do_everything(self):
+        for client in (self.admin, self.infra):
+            status, target = client.call("POST", "/api/scan-targets", self.body())
+            self.assertEqual(status, 201, target)
+            self.assertEqual(client.call("GET", "/api/scan-targets/credential-options")[0], 200)
+            self.assertEqual(client.call("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": False})[0], 200)
+            self.assertEqual(client.call("DELETE", f"/api/scan-targets/{target['id']}")[0], 204)
+
+    # ---------- bí mật không lọt ra ----------
+
+    def test_zz_no_secret_in_any_response_or_log(self):
+        self.assertGreater(len(Client.seen), 100)
+        for content in Client.seen:
+            self.assertNotIn(MARK, content)
+        self.assertNotIn(MARK, self.server.log_text())
+        for (old, new) in self.rows("SELECT old_value, new_value FROM audit_log_change"):
+            self.assertNotIn(MARK, (old or "") + (new or ""))
 
 
 if __name__ == "__main__":

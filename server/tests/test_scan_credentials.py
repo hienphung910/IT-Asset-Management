@@ -11,25 +11,19 @@ Muốn chạy trên MySQL: tạo sẵn một database TRỐNG dành riêng cho v
 ITAM_TEST_DATABASE_URL=mysql+pymysql://user:pass@127.0.0.1:<cổng>/<tên database>?charset=utf8mb4
 """
 import base64
-import http.cookiejar
 import json
 import os
-import socket
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import create_engine, text
 
-SERVER_DIR = Path(__file__).resolve().parent.parent
-ADMIN_PASSWORD = "kiem-tra-12345"
-USER_PASSWORD = "mat-khau-thu-1"
+from tests.api_harness import ADMIN_PASSWORD, SERVER_DIR, USER_PASSWORD, Client, Server
+
 SECRET_KEY = base64.b64encode(os.urandom(32)).decode()
 
 # Mọi giá trị bí mật dùng trong bộ kiểm tra đều chứa dấu này, để cuối cùng dò xem nó có lọt ra đâu không
@@ -39,81 +33,6 @@ SSH_KEY = (
     f"b3BlbnNzaC1rZXktdjEAAAAA{MARK}khoaRIENG\n"
     "-----END OPENSSH PRIVATE KEY-----\n"
 )
-
-
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class Server:
-    """Một server uvicorn chạy riêng cho bộ kiểm tra."""
-
-    def __init__(self, database_url: str, secret_key: str):
-        self.port = free_port()
-        self.log_path = Path(tempfile.mkstemp(prefix="itam-test-", suffix=".log")[1])
-        env = {**os.environ, "DATABASE_URL": database_url, "ADMIN_USERNAME": "admin",
-               "ADMIN_PASSWORD": ADMIN_PASSWORD, "SCAN_SECRET_KEY": secret_key}
-        self._log = open(self.log_path, "w", encoding="utf-8")
-        self.process = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(self.port)],
-            cwd=SERVER_DIR, env=env, stdout=self._log, stderr=subprocess.STDOUT,
-        )
-        deadline = time.time() + 30
-        while time.time() < deadline:
-            if self.process.poll() is not None:
-                break
-            try:
-                socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
-                return
-            except OSError:
-                time.sleep(0.1)
-        self.stop()
-        raise RuntimeError("Server không khởi động được:\n" + self.log_text())
-
-    def stop(self) -> None:
-        if self.process.poll() is None:
-            self.process.terminate()
-            self.process.wait(timeout=10)
-        self._log.close()
-
-    def cleanup(self) -> None:
-        self.stop()
-        self.log_path.unlink(missing_ok=True)
-
-    def log_text(self) -> str:
-        return self.log_path.read_text(encoding="utf-8")
-
-
-class Client:
-    """Một phiên trình duyệt: giữ cookie đăng nhập và ghi lại mọi response đã nhận."""
-
-    seen: list[str] = []  # nội dung mọi response của mọi client, để dò bí mật ở cuối
-
-    def __init__(self, server: Server):
-        self.base = f"http://127.0.0.1:{server.port}"
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-
-    def call(self, method: str, path: str, body=None, raw: bytes | None = None):
-        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-        request = urllib.request.Request(
-            self.base + path, data=data, method=method,
-            headers={"Content-Type": "application/json"} if data is not None else {})
-        try:
-            with self.opener.open(request) as response:
-                status, content = response.status, response.read().decode()
-        except urllib.error.HTTPError as err:
-            with err:
-                status, content = err.code, err.read().decode()
-        Client.seen.append(content)
-        return status, (json.loads(content) if content else None)
-
-    def login(self, username: str, password: str) -> "Client":
-        status, data = self.call("POST", "/api/auth/login", {"username": username, "password": password})
-        assert status == 200, (status, data)
-        return self
 
 
 class ScanCredentialTests(unittest.TestCase):
