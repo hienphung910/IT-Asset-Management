@@ -1,9 +1,14 @@
 """API thông tin xác thực dùng để quét (NV-1.1.1).
 
 Mọi route cần quyền scan.credential.manage. Giá trị bí mật chỉ đi một chiều: nhận từ form, mã hóa
-rồi lưu; không response nào chứa bí mật hay bản mã. Mỗi lần xem chi tiết, thêm, sửa, xóa ghi một
-dòng audit_log trong cùng transaction.
+rồi lưu; không response nào chứa bí mật hay bản mã. Mỗi lần xem chi tiết, thêm, sửa, xóa, thử kết
+nối ghi một dòng audit_log trong cùng transaction.
 """
+import dataclasses
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -11,17 +16,26 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (
-    AUDIT_CREATE, AUDIT_DELETE, AUDIT_SCAN_CREDENTIAL, AUDIT_UPDATE, AUDIT_USE, AUDIT_VIEW,
+    AUDIT_CREATE, AUDIT_DELETE, AUDIT_SCAN_CREDENTIAL, AUDIT_TEST, AUDIT_UPDATE, AUDIT_USE, AUDIT_VIEW,
     CRED_KINDS_WITH_ACCOUNT, CRED_SNMP_V3, CRED_SSH, AuditLog, ScanCredential,
-    ScanCredentialAccount, ScanCredentialSecret, ScanCredentialSnmpV3, ScanTarget,
-    ScanTargetCredential, User,
+    ScanCredentialAccount, ScanCredentialSecret, ScanCredentialSnmpV3, ScanCredentialTest,
+    ScanExclusion, ScanTarget, ScanTargetCredential, User,
 )
 from ..permissions import SCAN_CREDENTIAL_MANAGE
+from ..scanner import Credential, ScanOptions, expand_addresses, test_credential
+from ..scanner.errors import HOST_KEY
 from ..schemas import (
-    AuditLogPage, ScanCredentialDetailOut, ScanCredentialIn, ScanCredentialOut,
+    AuditLogPage, ScanCredentialDetailOut, ScanCredentialIn, ScanCredentialOut, ScanCredentialTestIn,
+    ScanCredentialTestOut,
 )
-from ..services import audit, scan_secrets
+from ..services import audit, scan_results, scan_secrets
 from ..services.auth import require_perm
+from . import scan_runs as scan_run_routes
+
+# Một lần thử kết nối chờ nhiều nhất chừng này giây rồi báo không được, dù thư viện bên dưới còn chờ
+TEST_TIMEOUT_SECONDS = 45
+# Số lần thử kết nối chạy cùng lúc trong tiến trình này
+_test_slots = threading.BoundedSemaphore(4)
 
 can_manage = require_perm(SCAN_CREDENTIAL_MANAGE)
 router = APIRouter(prefix="/api/scan-credentials", tags=["scan-credentials"],
@@ -126,12 +140,15 @@ def credential_audit_log(limit: int = Query(20, ge=1, le=200), offset: int = Que
     current = dict(db.execute(select(ScanCredential.id, ScanCredential.name)
                               .where(ScanCredential.id.in_(ids))).all()) if ids else {}
     deleted = audit.last_known_names(db, AUDIT_SCAN_CREDENTIAL, ids - set(current))
+    test_ids = [log.id for log in logs if log.action == AUDIT_TEST]
+    tests = {t.audit_log_id: t for t in db.scalars(
+        select(ScanCredentialTest).where(ScanCredentialTest.audit_log_id.in_(test_ids)))} if test_ids else {}
     items = [{
         "id": log.id, "created_at": log.created_at, "actor": log.actor, "actor_ip": log.actor_ip,
         "action": log.action, "object_id": log.object_id,
         "object_name": current.get(log.object_id) or deleted.get(log.object_id),
         "object_deleted": log.object_id not in current,
-        "changes": log.changes,
+        "changes": log.changes, "test": tests.get(log.id),
     } for log in logs]
     return {"items": items, "total": total}
 
@@ -245,3 +262,113 @@ def delete_credential(credential_id: int, request: Request, db: Session = Depend
         db.rollback()
         raise HTTPException(409, f'Không xóa được: bộ "{name}" vừa được gắn vào một mục tiêu quét. '
                                  "Gỡ bộ này khỏi mục tiêu đó trước.")
+
+
+# ----- Thử kết nối (NV-1.1.1 bước 3) -----
+
+def _test_message(result, *, approved: str | None, confirmed: str | None) -> tuple[str, bool]:
+    """Câu trả về và cờ "cần xác nhận khóa máy chủ" của một lần thử. Lõi quét không biết khóa nào
+    đã được duyệt hay vừa được xác nhận, nên ba trường hợp bị chặn vì khóa máy chủ SSH được viết
+    lại ở đây."""
+    if result.ok or result.kind != HOST_KEY:
+        return result.message, False
+    if approved is not None:
+        return ("Khóa máy chủ SSH của máy này đã đổi so với khóa đã duyệt nên chưa gửi thông tin xác thực. "
+                "Nếu máy vừa được cài lại, chạy một phiên quét rồi duyệt khóa mới ở kết quả phiên."), False
+    if confirmed is not None:
+        return ("Khóa máy chủ SSH vừa thấy khác với khóa bạn đã xác nhận nên chưa gửi thông tin xác thực. "
+                "Đối chiếu lại dấu vân tay bên dưới với máy thật."), result.ssh_host_key is not None
+    return ("Chưa gửi thông tin xác thực: máy này chưa có khóa máy chủ SSH đã duyệt. Đối chiếu dấu vân "
+            "tay bên dưới với máy thật rồi xác nhận để thử đăng nhập."), result.ssh_host_key is not None
+
+
+def _run_test(ip: str, credential: Credential, options: ScanOptions, known: list[str]):
+    """Gọi lõi quét với giới hạn thời gian. Trả CredentialTest, hoặc None khi quá giờ."""
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="itam-cred-test")
+    try:
+        future = pool.submit(test_credential, ip, credential, options=options, known_host_keys=known,
+                             connect=scan_run_routes.runner.connect)
+        try:
+            return future.result(timeout=TEST_TIMEOUT_SECONDS)
+        except FutureTimeout:
+            return None
+    finally:
+        pool.shutdown(wait=False)  # luồng còn chờ mạng tự kết thúc theo thời gian chờ của thư viện
+
+
+@router.post("/{credential_id}/test", response_model=ScanCredentialTestOut)
+def test_connection(credential_id: int, data: ScanCredentialTestIn, request: Request,
+                    db: Session = Depends(get_db), user: User = Depends(can_manage)):
+    """Thử đăng nhập một máy mẫu bằng bí mật ĐANG LƯU của bộ: đăng nhập rồi ngắt, không thu thập.
+    Mỗi lần gọi ghi một dòng audit_log "test" kèm dòng scan_credential_test (máy, được hay không,
+    câu kết quả).
+
+    Bộ SSH đi hai bước, vì bí mật chỉ được gửi cho máy đã biết khóa máy chủ:
+    1. Thiết bị ở địa chỉ đó đã có khóa đã duyệt (qua một phiên quét) thì dùng luôn khóa đó.
+    2. Chưa có thì lần gọi đầu KHÔNG gửi bí mật, chỉ trả dấu vân tay
+       (`needs_host_key_confirmation`); người dùng xác nhận thì giao diện gọi lại kèm
+       `ssh_host_key`, và máy đích phải đưa ra đúng khóa đó mới được nhận bí mật.
+    Xác nhận ở đây chỉ có hiệu lực cho đúng lần thử đó, không được lưu thành khóa đã duyệt: duyệt
+    khóa cho phiên quét là việc của người có scan.manage. Khi đã có khóa đã duyệt, `ssh_host_key`
+    gửi lên bị bỏ qua, nên không ai "xác nhận" vòng qua được một khóa vừa đổi.
+
+    Địa chỉ nằm trong danh sách loại trừ thì từ chối. Trong lúc gọi mạng không giữ transaction nào."""
+    cred = _get_credential(db, credential_id)
+    if cred.secret is None:
+        raise HTTPException(409, "Bộ thông tin xác thực này chưa có bí mật. Nhập bí mật và lưu rồi thử lại.")
+    secrets = scan_secrets.decrypt(cred.id, cred.secret.ciphertext)  # SecretError → 503 kèm lý do
+    try:
+        credential = Credential(name=cred.name, kind=cred.kind, username=cred.username, secrets=secrets,
+                                auth_protocol=cred.auth_protocol, priv_protocol=cred.priv_protocol)
+    except (ValueError, TypeError, AttributeError):  # không ghép câu của ngoại lệ vào thông báo
+        raise HTTPException(409, "Bí mật đang lưu của bộ này không dùng được. Nhập lại bí mật, lưu rồi thử lại.") from None
+    exclusions = list(db.scalars(select(ScanExclusion.address)))
+    kind = cred.kind
+    db.rollback()  # từ đây tới lúc ghi nhật ký không giữ transaction nào
+
+    if not _test_slots.acquire(blocking=False):
+        raise HTTPException(409, "Đang có nhiều lần thử kết nối khác chạy. Chờ vài giây rồi thử lại.")
+    try:
+        try:
+            plan = expand_addresses([data.host], exclusions, resolver=scan_run_routes.runner.resolver)
+        except ValueError:
+            raise HTTPException(409, "Danh sách loại trừ có dòng không dùng được nên chưa thử kết nối. "
+                                     "Sửa danh sách loại trừ ở trang Mục tiêu quét rồi thử lại.") from None
+        if plan.excluded_count:
+            raise HTTPException(422, {"message": "Địa chỉ này nằm trong danh sách loại trừ nên không thử kết nối.",
+                                      "field": "host"})
+        approved = confirmed = fingerprint = None
+        needs_confirmation = False
+        protocol, seconds = credential.protocol, 0.0
+        if not plan.hosts:
+            ok, message = False, "Không tìm thấy địa chỉ IP của tên máy này."
+        else:
+            ip = plan.hosts[0].ip  # tên máy: thử đúng địa chỉ vừa đối chiếu với danh sách loại trừ
+            known: list[str] = []
+            if kind == CRED_SSH:
+                approved = scan_results.approved_key_at(db, ip)
+                db.rollback()
+                confirmed = data.ssh_host_key if approved is None else None
+                known = [approved or confirmed] if (approved or confirmed) else []
+            options = dataclasses.replace(scan_run_routes.runner.options or ScanOptions(),
+                                          require_known_host_key=True)
+            result = _run_test(ip, credential, options, known)
+            if result is None:
+                ok, message = False, (f"Quá {TEST_TIMEOUT_SECONDS} giây mà máy đích chưa trả lời xong "
+                                      "nên đã ngừng chờ.")
+                seconds = float(TEST_TIMEOUT_SECONDS)
+            else:
+                ok, seconds, fingerprint = result.ok, result.seconds, result.ssh_host_key
+                message, needs_confirmation = _test_message(result, approved=approved, confirmed=confirmed)
+    finally:
+        _test_slots.release()
+
+    message = scan_results.cut(message)
+    log = audit.add_log(db, actor=user, ip=audit.client_ip(request), object_type=AUDIT_SCAN_CREDENTIAL,
+                        object_id=credential_id, action=AUDIT_TEST)
+    db.flush()
+    db.add(ScanCredentialTest(audit_log_id=log.id, host=data.host, succeeded=ok, message=message))
+    db.commit()
+    return {"ok": ok, "message": message, "protocol": protocol, "seconds": seconds,
+            "needs_host_key_confirmation": needs_confirmation,
+            "ssh_host_key": fingerprint if kind == CRED_SSH else None}

@@ -619,6 +619,13 @@ class AuditChangeOut(OutModel):
     new_value: str | None
 
 
+class ScanCredentialTestRowOut(OutModel):
+    """Kết quả một lần thử kết nối, đi kèm dòng nhật ký có action = test."""
+    host: str
+    succeeded: bool
+    message: str | None
+
+
 class AuditLogOut(OutModel):
     id: int
     created_at: datetime
@@ -629,6 +636,7 @@ class AuditLogOut(OutModel):
     object_name: str | None    # tên hiện tại, hoặc tên cuối cùng nếu đối tượng đã bị xóa
     object_deleted: bool
     changes: list[AuditChangeOut]
+    test: ScanCredentialTestRowOut | None = None  # chỉ có ở dòng "test"
 
 
 class AuditLogPage(BaseModel):
@@ -840,6 +848,7 @@ class ScanTargetOut(BaseModel):
     schedule: ScanScheduleOut
     schedule_text: str                    # lịch viết thành câu, để hiện ở bảng
     next_run_at: datetime | None          # trống khi không có lịch, đang tắt, hoặc không còn lần nào
+    last_run: "ScanRunBrief | None" = None  # phiên gần nhất của mục tiêu, do lịch hay do người bấm
 
 
 class ScanExclusionIn(InModel):
@@ -862,3 +871,110 @@ class ScanExclusionOut(OutModel):
     id: int
     address: str
     note: str | None
+
+
+# ---------- Phiên quét (NV-1.1.3) ----------
+
+# running: đang chạy; stopping: đã có người bấm Dừng, phiên đang làm nốt máy dở dang;
+# done / stopped / failed: giá trị của scan_run_end.result
+ScanRunState = Literal["running", "stopping", "done", "stopped", "failed"]
+
+
+class ScanRunBrief(BaseModel):
+    id: int
+    started_at: datetime
+    state: ScanRunState
+
+
+class ScanRunTargetOut(OutModel):
+    id: int
+    name: str
+
+
+class ScanRunCounts(BaseModel):
+    """Đếm từ scan_result, không lưu."""
+    found: int = 0    # số máy trả lời
+    deep: int = 0
+    shallow: int = 0
+    error: int = 0
+
+
+class ScanRunOut(BaseModel):
+    id: int
+    target: ScanRunTargetOut
+    scheduled_for: datetime | None      # có giá trị = phiên do lịch chạy
+    requested_by: ActorOut | None       # có giá trị = phiên do người này bấm "Quét ngay"
+    started_at: datetime
+    finished_at: datetime | None
+    state: ScanRunState
+    message: str | None                 # câu của scan_run_end: lý do hỏng, bộ bị ngừng dùng, tên máy không phân giải được…
+    address_count: int                  # số địa chỉ sẽ dò, đã trừ danh sách loại trừ
+    counts: ScanRunCounts
+    stop_requested_by: ActorOut | None
+    stop_requested_at: datetime | None
+
+
+class ScanRunPage(BaseModel):
+    items: list[ScanRunOut]
+    total: int
+
+
+class ScanDeviceBrief(OutModel):
+    id: int
+    mac_address: str | None
+    hostname: str | None
+    device_type: str
+
+
+class ScanResultOut(BaseModel):
+    id: int
+    ip_address: str
+    outcome: Literal["deep", "shallow", "error"]
+    protocol: str | None
+    scanned_at: datetime
+    message: str | None
+    device: ScanDeviceBrief
+    # Trạng thái HIỆN TẠI của khóa máy chủ SSH của thiết bị (không phải lúc phiên chạy)
+    ssh_key_approved: str | None
+    ssh_key_pending: str | None
+
+
+class ScanRunDetailOut(ScanRunOut):
+    results: list[ScanResultOut]
+
+
+class ScanSshKeyApproveIn(InModel):
+    """Duyệt khóa máy chủ SSH đang chờ của một thiết bị. Gửi kèm đúng dấu vân tay đang nhìn thấy
+    trên màn hình: nếu trong lúc đó một phiên quét đã thấy khóa khác thì server từ chối."""
+    fingerprint: str = Field(min_length=1, max_length=120)
+
+
+class ScanSshKeyOut(BaseModel):
+    device_id: int
+    fingerprint: str
+
+
+class ScanCredentialTestIn(InModel):
+    """Thử kết nối một bộ đã lưu tới một máy mẫu. `ssh_host_key` chỉ gửi ở lần gọi thứ hai của
+    bộ SSH: dấu vân tay mà lần gọi đầu trả về và người dùng đã xác nhận."""
+    host: str = Field(max_length=255)
+    ssh_host_key: str | None = Field(default=None, max_length=120)
+
+    @field_validator("host")
+    @classmethod
+    def _check_host(cls, v: str) -> str:
+        parsed = check_address(v)
+        if parsed.kind not in ("ip", "hostname"):
+            raise ValueError("Thử kết nối cần một địa chỉ IP hoặc một tên máy, không nhận dải địa chỉ.")
+        return parsed.text
+
+
+class ScanCredentialTestOut(BaseModel):
+    ok: bool
+    message: str
+    protocol: str
+    seconds: float
+    # Chỉ với bộ SSH: máy đích chưa có khóa máy chủ đã duyệt, chưa gửi bí mật. Giao diện hiện
+    # `ssh_host_key` cho người dùng xác nhận rồi gọi lại kèm đúng dấu vân tay đó.
+    needs_host_key_confirmation: bool = False
+    ssh_host_key: str | None = None

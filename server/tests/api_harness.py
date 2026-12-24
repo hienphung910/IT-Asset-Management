@@ -22,10 +22,30 @@ ADMIN_PASSWORD = "kiem-tra-12345"
 USER_PASSWORD = "mat-khau-thu-1"
 
 
+# Điểm khởi động dành cho test phiên quét: ứng dụng thật, cộng cổng của máy chủ thử và hàng rào
+# "chỉ 127.0.0.0/8" (xem tests/scan_app.py)
+SCAN_TEST_APP = "tests.scan_app:app"
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def loopback_ip() -> str:
+    """Một địa chỉ ngẫu nhiên trong 127.0.0.0/8 (trừ 127.0.0.x), để mỗi test có "máy" riêng."""
+    a, b, c = os.urandom(3)
+    return f"127.{a % 254 + 1}.{b}.{c % 254 + 1}"
+
+
+def scan_settings(*, ssh_port: int | None = None, winrm_port: int | None = None,
+                  snmp_port: int | None = None, **knobs) -> dict:
+    """Biến môi trường cho một Server chạy tests/scan_app.py. Cổng nào không có máy chủ thử thì
+    nhận một cổng đang đóng của 127.0.0.1, không bao giờ là cổng thật (22 / 5985 / 161)."""
+    settings = {"ssh_port": ssh_port or free_port(), "winrm_port": winrm_port or free_port(),
+                "snmp_port": snmp_port or free_port(), **knobs}
+    return {"ITAM_TEST_SCAN": json.dumps(settings)}
 
 
 class Server:
@@ -61,6 +81,17 @@ class Server:
     def stop(self) -> None:
         if self.process.poll() is None:
             self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=10)
+        self._log.close()
+
+    def kill(self) -> None:
+        """Giết tiến trình ngay (SIGKILL), như khi máy chủ mất điện: không có bước dừng gọn nào chạy."""
+        if self.process.poll() is None:
+            self.process.kill()
             self.process.wait(timeout=10)
         self._log.close()
 

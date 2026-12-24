@@ -57,7 +57,14 @@ class SshTestServer:
     lệnh đều trả một dòng báo lỗi cú pháp."""
 
     def __init__(self, mode: str = "shell", allowed_auths=("password", "publickey"),
-                 host_key: paramiko.PKey | None = None, client_key: paramiko.PKey | None = None):
+                 host_key: paramiko.PKey | None = None, client_key: paramiko.PKey | None = None,
+                 host: str = "127.0.0.1", port: int = 0):
+        """`host`: địa chỉ để nghe, phải nằm trong 127.0.0.0/8 (mặc định 127.0.0.1); `port`: 0 là
+        một cổng ngẫu nhiên. Trong 127.0.0.0/8 mỗi địa chỉ có không gian cổng riêng, nên hai máy
+        chủ thử nghe cùng một cổng ở hai địa chỉ được. Đổi `self.host_key` khi đang chạy thì các
+        kết nối sau nhận khóa mới (giả máy đổi khóa)."""
+        if not host.startswith("127."):
+            raise ValueError("Máy chủ SSH thử nghiệm chỉ được nghe trong 127.0.0.0/8")
         self.mode = mode
         self.allowed_auths = tuple(allowed_auths)
         self.username = "itamscan"
@@ -69,7 +76,7 @@ class SshTestServer:
         self.commands: list[str] = []
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind(("127.0.0.1", 0))
+        self._sock.bind((host, port))
         self._sock.listen(16)
         self._sock.settimeout(0.2)  # để vòng accept thấy cờ dừng; đóng socket từ luồng khác không đánh thức accept
         self.port = self._sock.getsockname()[1]

@@ -35,6 +35,7 @@ from ..models import (
     RUN_STOPPED, ScanExclusion, ScanResult, ScanRun, ScanRunEnd, ScanRunStop, ScanTarget, User,
 )
 from ..scanner import Credential, HostResult, ScanOptions, ScanPlan, run_scan
+from ..scanner.errors import CREDENTIAL as CREDENTIAL_BROKEN
 from . import audit, scan_results, scan_schedule, scan_secrets, scan_targets
 from .custody import BusinessError
 
@@ -451,7 +452,9 @@ class Runner:
                 try:
                     scan_results.store(db, run_id, result, key_was_passed=bool(known.get(result.ip)),
                                        now=now())
-                    added = log_use(a.credential for a in result.attempts)
+                    # Cùng quy ước với ScanSummary.used_credentials: bộ hỏng ngay tại máy chủ
+                    # (kind = credential) chưa hề được gửi tới máy nào nên không tính là đã dùng
+                    added = log_use(a.credential for a in result.attempts if a.kind != CREDENTIAL_BROKEN)
                     db.execute(update(ScanRun).where(ScanRun.id == run_id).values(heartbeat_at=now()))
                     db.commit()
                     return
