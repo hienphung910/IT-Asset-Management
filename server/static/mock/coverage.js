@@ -13,7 +13,7 @@
     ["NT-7", "Tìm kiếm, ngôn ngữ và giao diện", "partial", "Nền tảng", ["search?q=10.10", "settings"]],
     ["NT-8", "Cổng tự phục vụ cho nhân viên", "partial", "Nền tảng", ["portal", "portal/assets"]],
     // Module 1
-    ["NV-1.1.1", "Quản lý thông tin xác thực dùng để quét", "todo", "Module 1", ["discovery/credentials"]],
+    ["NV-1.1.1", "Quản lý thông tin xác thực dùng để quét", "partial", "Module 1", ["discovery/credentials"]],
     ["NV-1.1.2", "Khai báo mục tiêu và lịch quét", "todo", "Module 1", ["discovery/targets"]],
     ["NV-1.1.3", "Thực hiện một phiên quét mạng nội bộ", "todo", "Module 1", ["discovery/runs", "discovery/runs/R-0412"]],
     ["NV-1.1.4", "Quét hạ tầng ảo hóa", "todo", "Module 1", ["discovery/connectors"]],
