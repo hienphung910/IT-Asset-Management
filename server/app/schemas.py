@@ -4,7 +4,7 @@ import unicodedata
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 
 class InModel(BaseModel):
@@ -436,3 +436,195 @@ class InventoryOut(OutModel):
     # Serial máy tự báo khác serial người nhập: có thể đã gắn nhầm máy hoặc nhập sai serial
     serial_differs: bool
     software: list[SoftwareOut]
+
+
+# ---------- Module 1: thông tin xác thực dùng để quét (NV-1.1.1) ----------
+
+# Khớp CRED_KINDS trong models.py và CRED_KINDS trong static/app.js
+CredentialKind = Literal["winrm", "ssh", "snmp_v2c", "snmp_v3"]
+# Các ô bí mật của ScanCredentialIn. Giá trị của chúng được giữ đúng nguyên văn (không bỏ khoảng
+# trắng) và không bao giờ xuất hiện trong response, thông báo lỗi hay nhật ký.
+CREDENTIAL_SECRET_FIELDS = (
+    "password", "private_key", "passphrase", "community", "auth_password", "priv_password",
+)
+SNMP_V3_MIN_PASSWORD = 8  # RFC 3414: mật khẩu SNMP v3 ngắn hơn 8 ký tự thì thiết bị không nhận
+
+
+class ScanCredentialIn(InModel):
+    """Form thêm và sửa một bộ thông tin xác thực. Ô nào thuộc loại nào:
+        winrm     username, password
+        ssh       username, password  HOẶC  private_key (+ passphrase nếu khóa có)
+        snmp_v2c  community
+        snmp_v3   username (security name), auth_protocol, auth_password, priv_protocol, priv_password
+    Ô không thuộc loại đang chọn thì bị bỏ qua.
+
+    Schema chỉ kiểm tra hình dạng của dữ liệu gửi lên. Khi sửa, để trống hết các ô bí mật nghĩa là
+    giữ bí mật đang lưu; lúc nào bắt buộc phải nhập bí mật thì route quyết định, vì phải so với
+    dòng đang lưu (routes/scan_credentials.py). Đã nhập bí mật thì phải nhập đủ cả bộ của loại đó:
+    bí mật luôn được thay nguyên bộ, không sửa từng phần.
+
+    Thứ tự khai báo các trường có ý nghĩa: validator của trường sau đọc trường trước qua info.data.
+    Không thông báo lỗi nào được ghép giá trị người dùng nhập vào."""
+    name: str = Field(max_length=150)
+    kind: CredentialKind
+    username: str | None = Field(default=None, max_length=150, validate_default=True)
+    auth_protocol: Literal["SHA", "SHA256", "MD5"] | None = Field(default=None, validate_default=True)
+    priv_protocol: Literal["AES", "DES"] | None = None  # trống = không mã hóa
+    # Các ô bí mật; repr=False để giá trị không lọt vào repr() của model
+    password: str | None = Field(default=None, max_length=256, repr=False)
+    private_key: str | None = Field(default=None, max_length=20000, repr=False)
+    passphrase: str | None = Field(default=None, max_length=256, repr=False)
+    community: str | None = Field(default=None, max_length=255, repr=False)
+    auth_password: str | None = Field(default=None, max_length=256, repr=False)
+    priv_password: str | None = Field(default=None, max_length=256, repr=False, validate_default=True)
+
+    # Cùng tên với validator của InModel nên thay thế nó: InModel bỏ khoảng trắng hai đầu của mọi
+    # chuỗi, mà mật khẩu bắt đầu hay kết thúc bằng dấu cách phải được lưu đúng như đã nhập.
+    @field_validator("*", mode="before")
+    @classmethod
+    def _blank_to_none(cls, v, info: ValidationInfo):
+        if info.field_name in CREDENTIAL_SECRET_FIELDS:
+            return None if v == "" else v
+        if isinstance(v, str):
+            v = v.strip()
+            return v or None
+        return v
+
+    @field_validator("username")
+    @classmethod
+    def _check_username(cls, v: str | None, info: ValidationInfo) -> str | None:
+        kind = info.data.get("kind")
+        if kind == "snmp_v2c":
+            return None
+        if kind and v is None:
+            raise ValueError("Chưa nhập tên bảo mật (security name)." if kind == "snmp_v3"
+                             else "Chưa nhập tài khoản.")
+        return v
+
+    @field_validator("auth_protocol")
+    @classmethod
+    def _check_auth_protocol(cls, v: str | None, info: ValidationInfo) -> str | None:
+        kind = info.data.get("kind")
+        if kind == "snmp_v3" and v is None:
+            raise ValueError("Chưa chọn thuật toán xác thực.")
+        return v if kind in (None, "snmp_v3") else None
+
+    @field_validator("priv_protocol")
+    @classmethod
+    def _check_priv_protocol(cls, v: str | None, info: ValidationInfo) -> str | None:
+        return v if info.data.get("kind") in (None, "snmp_v3") else None
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, v: str | None, info: ValidationInfo) -> str | None:
+        return v if info.data.get("kind") in ("winrm", "ssh") else None
+
+    @field_validator("private_key")
+    @classmethod
+    def _check_private_key(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is None or info.data.get("kind") != "ssh":
+            return None
+        if info.data.get("password") is not None:
+            raise ValueError("Chỉ nhập mật khẩu hoặc khóa riêng, không nhập cả hai.")
+        if "-----BEGIN" not in v or "PRIVATE KEY-----" not in v:
+            raise ValueError(
+                "Khóa riêng không đúng định dạng. Dán toàn bộ nội dung tệp khóa (OpenSSH hoặc PEM), "
+                "từ dòng -----BEGIN … PRIVATE KEY----- tới dòng -----END … PRIVATE KEY-----."
+            )
+        return v
+
+    @field_validator("passphrase")
+    @classmethod
+    def _check_passphrase(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is None or info.data.get("kind") != "ssh":
+            return None
+        if "private_key" in info.data and info.data["private_key"] is None:
+            raise ValueError("Passphrase chỉ dùng cùng khóa riêng: dán cả khóa riêng vào ô Khóa riêng.")
+        return v
+
+    @field_validator("community")
+    @classmethod
+    def _check_community(cls, v: str | None, info: ValidationInfo) -> str | None:
+        return v if info.data.get("kind") == "snmp_v2c" else None
+
+    @field_validator("auth_password")
+    @classmethod
+    def _check_auth_password(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is None or info.data.get("kind") != "snmp_v3":
+            return None
+        if len(v) < SNMP_V3_MIN_PASSWORD:
+            raise ValueError(f"Mật khẩu xác thực SNMP v3 cần ít nhất {SNMP_V3_MIN_PASSWORD} ký tự.")
+        return v
+
+    @field_validator("priv_password")
+    @classmethod
+    def _check_priv_password(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if info.data.get("kind") != "snmp_v3" or info.data.get("priv_protocol") is None:
+            return None
+        auth_checked = "auth_password" in info.data  # False = ô đó đã có lỗi riêng
+        auth = info.data.get("auth_password")
+        if v is None:
+            if auth is not None:
+                raise ValueError("Chưa nhập mật khẩu mã hóa.")
+            return None
+        if len(v) < SNMP_V3_MIN_PASSWORD:
+            raise ValueError(f"Mật khẩu mã hóa SNMP v3 cần ít nhất {SNMP_V3_MIN_PASSWORD} ký tự.")
+        if auth_checked and auth is None:
+            raise ValueError("Đổi mật khẩu mã hóa thì phải nhập lại cả mật khẩu xác thực.")
+        return v
+
+    def secret_values(self) -> dict | None:
+        """Các giá trị bí mật sẽ đem mã hóa, đúng bộ khóa của loại (xem services/scan_secrets.py);
+        None khi form để trống hết các ô bí mật."""
+        if self.kind == "winrm":
+            return None if self.password is None else {"password": self.password}
+        if self.kind == "ssh":
+            if self.private_key is not None:
+                return {"private_key": self.private_key, "passphrase": self.passphrase}
+            return None if self.password is None else {"password": self.password}
+        if self.kind == "snmp_v2c":
+            return None if self.community is None else {"community": self.community}
+        if self.auth_password is None:
+            return None
+        return {"auth_password": self.auth_password, "priv_password": self.priv_password}
+
+
+class ScanCredentialOut(OutModel):
+    """Một bộ thông tin xác thực, không kèm bí mật. Không có trường nào cho bí mật hay bản mã."""
+    id: int
+    name: str
+    kind: str
+    username: str | None       # tài khoản; với snmp_v3 là security name; snmp_v2c thì trống
+    auth_protocol: str | None  # chỉ snmp_v3
+    priv_protocol: str | None  # chỉ snmp_v3; trống = không mã hóa
+    targets: list[str] = []    # tên các mục tiêu quét đang dùng bộ này
+    last_used_at: datetime | None = None  # lần gần nhất một phiên quét dùng bộ này
+
+
+class ScanCredentialDetailOut(ScanCredentialOut):
+    # Bộ SSH đang lưu mật khẩu ("password") hay khóa riêng ("key"); trống khi không phải SSH hoặc
+    # máy chủ không giải mã được. Form dùng để chọn sẵn cách đăng nhập.
+    ssh_auth: Literal["password", "key"] | None = None
+
+
+class AuditChangeOut(OutModel):
+    field: str
+    old_value: str | None
+    new_value: str | None
+
+
+class AuditLogOut(OutModel):
+    id: int
+    created_at: datetime
+    actor: ActorOut | None     # trống = hệ thống
+    actor_ip: str | None
+    action: str
+    object_id: int
+    object_name: str | None    # tên hiện tại, hoặc tên cuối cùng nếu đối tượng đã bị xóa
+    object_deleted: bool
+    changes: list[AuditChangeOut]
+
+
+class AuditLogPage(BaseModel):
+    items: list[AuditLogOut]
+    total: int
