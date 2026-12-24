@@ -7,6 +7,7 @@ cả ở đây. Module này không import `app.schemas` để lõi quét không 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 MAX_SOFTWARE = 10000
@@ -141,3 +142,20 @@ def pick_primary_nic(report: dict[str, Any], scanned_ip: str | None, arp_mac: st
         return
     nics.sort(key=lambda n: not n.get("ipv4"))
     report["mac_address"] = nics[0]["mac"] if nics else None
+
+
+@dataclass
+class DeepData:
+    """Dữ liệu một lần quét sâu, do module của từng giao thức trả về.
+
+    - `report`: dict đã qua `tidy_report` (mọi trường của `AgentReportIn` trừ `software`).
+    - `software`: danh sách `[{"name", "version"}]`, hoặc `None` khi KHÔNG thu được (SNMP không
+      bao giờ thu phần mềm; SSH / WinRM trả `None` khi lệnh liệt kê lỗi).
+    - `device_type`: windows / linux / macos / network / printer / ups / unknown.
+    - `notes`: câu tiếng Việt về phần không thu được (để hiện cho người xem, không phải lỗi).
+    """
+
+    report: dict[str, Any]
+    software: list[dict[str, Any]] | None
+    device_type: str
+    notes: list[str] = field(default_factory=list)

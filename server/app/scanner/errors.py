@@ -29,10 +29,11 @@ class ScanError(Exception):
     nhất mà máy đích đã thực sự kiểm tra tên đăng nhập và bí mật rồi từ chối.
     """
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, host_key: str | None = None):
         super().__init__(message)
         self.kind = kind
         self.message = message[:MAX_MESSAGE]
+        self.host_key = host_key  # dấu vân tay khóa máy chủ SSH đã thấy, khi lỗi liên quan tới khóa
 
     def __str__(self) -> str:
         return self.message
