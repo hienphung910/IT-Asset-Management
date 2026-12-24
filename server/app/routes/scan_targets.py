@@ -88,7 +88,8 @@ def _address_count(addresses: list[str]) -> int:
         return 0
 
 
-def _out(target: ScanTarget, last_scheduled_for: datetime | None, now: datetime) -> dict:
+def _out(target: ScanTarget, last_scheduled_for: datetime | None, now: datetime,
+         schedule_set_at: datetime | None) -> dict:
     addresses = scan_targets.addresses_of(target)
     schedule = scan_schedule.of_target(target)
     out = {"kind": scan_schedule.kind_of(schedule)}
@@ -105,12 +106,14 @@ def _out(target: ScanTarget, last_scheduled_for: datetime | None, now: datetime)
         "credentials": scan_targets.credentials_of(target),
         "schedule": out, "schedule_text": scan_schedule.describe(schedule),
         # Mục tiêu đang tắt không chạy theo lịch, nên không có lần chạy kế tiếp
-        "next_run_at": scan_schedule.next_run(schedule, now, last_scheduled_for) if target.enabled else None,
+        "next_run_at": scan_schedule.next_run(schedule, now, last_scheduled_for,
+                                              not_before=schedule_set_at) if target.enabled else None,
     }
 
 
 def _out_one(db: Session, target: ScanTarget) -> dict:
-    return _out(target, _last_scheduled(db, target.id).get(target.id), _now())
+    return _out(target, _last_scheduled(db, target.id).get(target.id), _now(),
+                scan_targets.schedule_set_at(db, target.id).get(target.id))
 
 
 def _check_once_is_upcoming(db: Session, data: ScanTargetIn, target: ScanTarget | None) -> None:
@@ -123,7 +126,10 @@ def _check_once_is_upcoming(db: Session, data: ScanTargetIn, target: ScanTarget 
     if target is not None and target.schedule_once is not None and target.schedule_once.run_at == schedule.run_at:
         return
     last = _last_scheduled(db, target.id).get(target.id) if target is not None else None
-    if scan_schedule.next_run(schedule, _now(), last) is None:
+    now = _now()
+    # not_before = lúc này: lịch đang được đặt ngay bây giờ, nên thời điểm vừa qua vài phút cũng
+    # không bao giờ chạy (xem scan_schedule.next_run)
+    if scan_schedule.next_run(schedule, now, last, not_before=now) is None:
         raise HTTPException(422, {
             "message": "Thời điểm chạy một lần đã qua nên mục tiêu sẽ không chạy. Chọn một thời điểm sắp tới.",
             "field": "run_at"})
@@ -152,8 +158,8 @@ def _conflict(db: Session, name: str, exclude_id: int | None) -> HTTPException:
 @router.get("/scan-targets", response_model=list[ScanTargetOut])
 def list_targets(db: Session = Depends(get_db), _: User = Depends(can_view)):
     targets = db.scalars(select(ScanTarget).order_by(ScanTarget.name)).all()
-    last, now = _last_scheduled(db), _now()
-    return [_out(t, last.get(t.id), now) for t in targets]
+    last, set_at, now = _last_scheduled(db), scan_targets.schedule_set_at(db), _now()
+    return [_out(t, last.get(t.id), now, set_at.get(t.id)) for t in targets]
 
 
 # Khai báo trước "/scan-targets/{target_id}" để đường dẫn này không bị hiểu là một id

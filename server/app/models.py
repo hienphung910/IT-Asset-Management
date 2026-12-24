@@ -341,12 +341,12 @@ class AssetSoftware(Base):
 
 
 # ---------- Module 1: quét không cần agent (FR-1.1) ----------
-# 29 bảng theo TaiLieuThietKeBangQuet.md. Mọi bảng đều hẹp và đạt BCNF: không cột danh sách, không
+# 31 bảng theo TaiLieuThietKeBangQuet.md (29 bảng ban đầu và hai bảng khóa máy chủ SSH). Mọi bảng đều hẹp và đạt BCNF: không cột danh sách, không
 # JSON, không lưu giá trị suy ra được. Cột chỉ đúng cho một loại dòng nằm ở bảng con 1:1 (khóa chính
 # trùng khóa ngoại): có dòng nghĩa là có thông tin đó. Dòng 1:1 thì sửa tại chỗ, không thay bằng đối
 # tượng mới (SQLAlchemy INSERT trước DELETE và vướng khóa chính).
-# Mới chỉ thông tin xác thực (NV-1.1.1) có API; các bảng còn lại khai báo sẵn để schema đặt một lần,
-# nên chưa có relationship.
+# scan_device_link đã khai báo nhưng chưa có code nào ghi: việc gắn thiết bị quét với tài sản là
+# đợt 2 của NV-1.1.3.
 
 # Loại của một bộ thông tin xác thực (scan_credential.kind)
 CRED_WINRM = "winrm"        # tài khoản Windows, đăng nhập qua WinRM
@@ -361,12 +361,22 @@ CRED_KINDS_WITH_ACCOUNT = [CRED_WINRM, CRED_SSH, CRED_SNMP_V3]
 AUDIT_SCAN_CREDENTIAL = "scan_credential"
 AUDIT_SCAN_TARGET = "scan_target"
 AUDIT_SCAN_EXCLUSION = "scan_exclusion"
+AUDIT_SCAN_DEVICE = "scan_device"  # duyệt khóa máy chủ SSH của một thiết bị quét
 AUDIT_CREATE = "create"
 AUDIT_VIEW = "view"
 AUDIT_UPDATE = "update"
 AUDIT_DELETE = "delete"
 AUDIT_TEST = "test"  # thử kết nối, kèm một dòng scan_credential_test
 AUDIT_USE = "use"    # một phiên quét dùng bộ thông tin xác thực
+
+# Kết quả của một phiên quét đã kết thúc (scan_run_end.result)
+RUN_DONE = "done"
+RUN_STOPPED = "stopped"  # có người bấm Dừng
+RUN_FAILED = "failed"    # không chạy được tới cuối; lý do ở scan_run_end.message
+# Mức quét được của một máy trong một phiên (scan_result.outcome)
+RESULT_DEEP = "deep"
+RESULT_SHALLOW = "shallow"
+RESULT_ERROR = "error"
 
 
 # ----- 1. Thông tin xác thực (NV-1.1.1) -----
@@ -630,6 +640,12 @@ class ScanRun(Base):
     # Luồng quét cập nhật định kỳ; phiên đang chạy mà giá trị này cũ quá vài phút là phiên đã chết
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime)
 
+    # Chỉ để đọc. Dòng scan_run_stop / scan_run_end được thêm thẳng bằng db.add, không gán qua đây.
+    target: Mapped["ScanTarget"] = relationship()
+    requested_by: Mapped[User | None] = relationship()
+    stop: Mapped["ScanRunStop | None"] = relationship(viewonly=True)
+    end: Mapped["ScanRunEnd | None"] = relationship(viewonly=True)
+
 
 class ScanRunStop(Base):
     """Có dòng nghĩa là đã có người bấm Dừng phiên này."""
@@ -667,6 +683,23 @@ class ScanDevice(Base):
     # windows / linux / macos / network / printer / ups / unknown
     device_type: Mapped[str] = mapped_column(String(20))
 
+    # Không route nào xóa scan_device: audit_log.object_id trỏ về đây mà không có khóa ngoại, và
+    # SQLite có thể cấp lại id của dòng đã xóa. Ai thêm route xóa thì phải xử lý việc đó trước.
+    #
+    # Các dòng 1:1: sửa thuộc tính của dòng đang có, đừng thay bằng đối tượng mới (SQLAlchemy
+    # INSERT trước khi DELETE và vướng khóa chính). Gán None là xóa dòng.
+    pending: Mapped["ScanDevicePending | None"] = relationship(cascade="all, delete-orphan")
+    link: Mapped["ScanDeviceLink | None"] = relationship(cascade="all, delete-orphan")
+    ssh_key: Mapped["ScanDeviceSshKey | None"] = relationship(cascade="all, delete-orphan")
+    ssh_key_seen: Mapped["ScanDeviceSshKeySeen | None"] = relationship(cascade="all, delete-orphan")
+    identity: Mapped["ScanDeviceIdentity | None"] = relationship(cascade="all, delete-orphan")
+    os: Mapped["ScanDeviceOs | None"] = relationship(cascade="all, delete-orphan")
+    compute: Mapped["ScanDeviceCompute | None"] = relationship(cascade="all, delete-orphan")
+    # Đĩa và card mạng: thêm bớt từng dòng theo phần thay đổi (services/scan_results.py).
+    # Phần mềm cố ý không có quan hệ: một máy có hàng nghìn dòng, chỉ đọc khi cần so.
+    disks: Mapped[list["ScanDeviceDisk"]] = relationship(cascade="all, delete-orphan")
+    nics: Mapped[list["ScanDeviceNic"]] = relationship(cascade="all, delete-orphan")
+
 
 # Mỗi thiết bị có đúng một trong hai dòng scan_device_link / scan_device_pending (code bảo đảm).
 
@@ -689,6 +722,28 @@ class ScanDevicePending(Base):
     reason: Mapped[str] = mapped_column(String(500))
 
 
+# Khóa máy chủ SSH (bổ sung đã duyệt 24/12/2026). Phiên quét chỉ gửi bí mật SSH cho máy đưa ra
+# đúng khóa đã duyệt; máy chưa có khóa đã duyệt thì không nhận bí mật nào.
+
+class ScanDeviceSshKey(Base):
+    """Dấu vân tay khóa máy chủ SSH đã được một người có quyền duyệt. Mỗi thiết bị nhiều nhất một."""
+
+    __tablename__ = "scan_device_ssh_key"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(120))  # dạng "ssh-ed25519 SHA256:…"
+
+
+class ScanDeviceSshKeySeen(Base):
+    """Dấu vân tay vừa thấy ở lần quét gần nhất và đang chờ duyệt: máy mới, hoặc khác khóa đã
+    duyệt. Thấy lại đúng khóa đã duyệt thì dòng này bị xóa."""
+
+    __tablename__ = "scan_device_ssh_key_seen"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(120))
+
+
 class ScanResult(Base):
     """Bảng trung gian n-n giữa phiên quét và thiết bị: phiên này thấy thiết bị này ở địa chỉ
     nào, kết quả ra sao. Không trỏ tới scan_credential: tên bộ đã thử nằm trong message."""
@@ -706,6 +761,10 @@ class ScanResult(Base):
     outcome: Mapped[str] = mapped_column(String(10))            # deep / shallow / error
     protocol: Mapped[str | None] = mapped_column(String(10))    # giao thức đã quét sâu được
     scanned_at: Mapped[datetime] = mapped_column(DateTime)
+
+    device: Mapped["ScanDevice"] = relationship()
+    # Dòng 1:1: sửa note.message tại chỗ; gán None là xóa dòng
+    note: Mapped["ScanResultMessage | None"] = relationship(cascade="all, delete-orphan")
 
 
 class ScanResultMessage(Base):
@@ -773,6 +832,9 @@ class ScanDeviceNic(Base):
     device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), index=True)
     name: Mapped[str | None] = mapped_column(String(100))
     mac: Mapped[str | None] = mapped_column(String(50))
+
+    # Khóa chính ghép (nic_id, ipv4): thêm bớt từng dòng, đừng gán một danh sách mới
+    addresses: Mapped[list["ScanDeviceNicAddress"]] = relationship(cascade="all, delete-orphan")
 
 
 class ScanDeviceNicAddress(Base):

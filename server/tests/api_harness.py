@@ -31,14 +31,19 @@ def free_port() -> int:
 class Server:
     """Một server uvicorn chạy riêng cho bộ kiểm tra."""
 
-    def __init__(self, database_url: str, secret_key: str):
+    def __init__(self, database_url: str, secret_key: str, *, scheduler: bool = False,
+                 app: str = "app.main:app", env: dict | None = None):
+        """`scheduler`: bộ lập lịch quét TẮT theo mặc định, vì các bộ kiểm tra tạo mục tiêu có lịch
+        trỏ tới địa chỉ mạng thật (192.168.x.x…). Test nào cần bộ lập lịch thì tự bật cho riêng nó,
+        chỉ dùng mục tiêu 127.0.0.1 và chạy với `app=SCAN_TEST_APP` (tests/scan_app.py)."""
         self.port = free_port()
         self.log_path = Path(tempfile.mkstemp(prefix="itam-test-", suffix=".log")[1])
         env = {**os.environ, "DATABASE_URL": database_url, "ADMIN_USERNAME": "admin",
-               "ADMIN_PASSWORD": ADMIN_PASSWORD, "SCAN_SECRET_KEY": secret_key}
+               "ADMIN_PASSWORD": ADMIN_PASSWORD, "SCAN_SECRET_KEY": secret_key, **(env or {}),
+               "SCAN_SCHEDULER_ENABLED": "1" if scheduler else "0"}
         self._log = open(self.log_path, "w", encoding="utf-8")
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(self.port)],
+            [sys.executable, "-m", "uvicorn", app, "--port", str(self.port)],
             cwd=SERVER_DIR, env=env, stdout=self._log, stderr=subprocess.STDOUT,
         )
         deadline = time.time() + 30

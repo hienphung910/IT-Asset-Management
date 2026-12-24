@@ -28,3 +28,8 @@ AGENT_REPORT_INTERVAL_MINUTES = max(5, int(os.getenv("AGENT_REPORT_INTERVAL_MINU
 # base64. Thiếu hoặc sai thì server vẫn chạy; chỉ các thao tác cần khóa bị từ chối kèm lý do
 # (xem services/scan_secrets.py). Mất khóa thì phải nhập lại bí mật của mọi bộ.
 SCAN_SECRET_KEY = os.getenv("SCAN_SECRET_KEY", "").strip()
+
+# Bộ lập lịch quét: luồng nền tạo phiên quét khi một mục tiêu tới giờ. Mặc định bật. Đặt 0 (hoặc
+# false / no / off) để tắt: khi đó chỉ còn phiên do người bấm "Quét ngay"; việc dọn phiên mồ côi
+# vẫn chạy. Tắt khi chạy thử trên một database có mục tiêu trỏ tới mạng thật.
+SCAN_SCHEDULER_ENABLED = os.getenv("SCAN_SCHEDULER_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")

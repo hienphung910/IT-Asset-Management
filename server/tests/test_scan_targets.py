@@ -172,15 +172,72 @@ class NextRunTests(unittest.TestCase):
     def test_weekly_without_slots(self):
         self.assertIsNone(next_run(Weekly(()), at("2026-12-23 10:00")))
 
+    # ----- not_before: mục tiêu vừa tạo, vừa bật lại, vừa đổi lịch -----
+
+    def test_point_before_the_target_was_created_never_runs(self):
+        # Lịch mỗi giờ tính từ 00:00; mục tiêu tạo lúc 10:02:10. Không có not_before thì điểm 10:00
+        # còn trong 5 phút nên bị coi là tới giờ.
+        schedule = Interval(at("2026-12-25 00:00"), 60)
+        created = at("2026-12-25 10:02:10")
+        self.assertEqual(next_run(schedule, at("2026-12-25 10:02:30")), at("2026-12-25 10:00"))
+        for now in ("2026-12-25 10:02:10", "2026-12-25 10:02:30", "2026-12-25 10:05:00", "2026-12-25 10:30"):
+            self.assertEqual(next_run(schedule, at(now), not_before=created), at("2026-12-25 11:00"), now)
+        # Điểm sau lúc tạo thì chạy bình thường, kể cả khi bộ lập lịch thấy nó trễ vài giây
+        self.assertEqual(next_run(schedule, at("2026-12-25 11:00:20"), not_before=created), at("2026-12-25 11:00"))
+        once = Once(at("2026-12-25 10:00"))
+        self.assertIsNone(next_run(once, at("2026-12-25 10:02:30"), not_before=created))
+        weekly = Weekly(((FRI, time(10, 0)),))
+        self.assertEqual(next_run(weekly, at("2026-12-25 10:02:30"), not_before=created), at("2027-01-01 10:00"))
+
+    def test_point_before_the_target_was_enabled_again_never_runs(self):
+        # Đã chạy điểm 08:00, tắt lúc 08:30, bật lại lúc 10:03: điểm 10:00 không chạy
+        schedule = Interval(at("2026-12-25 00:00"), 60)
+        enabled_again = at("2026-12-25 10:03:00")
+        last = at("2026-12-25 08:00")
+        self.assertEqual(next_run(schedule, at("2026-12-25 10:03:20"), last), at("2026-12-25 10:00"))
+        self.assertEqual(next_run(schedule, at("2026-12-25 10:03:20"), last, not_before=enabled_again),
+                         at("2026-12-25 11:00"))
+        self.assertEqual(next_run(schedule, at("2026-12-25 11:00:05"), last, not_before=enabled_again),
+                         at("2026-12-25 11:00"))
+
+    def test_point_before_the_schedule_was_changed_never_runs(self):
+        # Lịch cũ chạy lúc 09:30; 10:01:40 đổi sang lịch theo tuần có điểm 10:00 hôm nay
+        changed = at("2026-12-25 10:01:40")
+        last = at("2026-12-25 09:30")
+        weekly = Weekly(((FRI, time(10, 0)), (FRI, time(14, 0))))
+        self.assertEqual(next_run(weekly, at("2026-12-25 10:02"), last), at("2026-12-25 10:00"))
+        self.assertEqual(next_run(weekly, at("2026-12-25 10:02"), last, not_before=changed), at("2026-12-25 14:00"))
+        self.assertEqual(next_run(weekly, at("2026-12-25 14:00:30"), last, not_before=changed), at("2026-12-25 14:00"))
+
+    def test_not_before_is_compared_on_whole_seconds(self):
+        # Mốc lấy từ nhật ký đã mất phần lẻ của giây: tạo lúc 10:00:00.7 thì mốc là 10:00:00, và
+        # điểm 10:00:00 (trước lúc tạo 0,7 giây) không được chạy.
+        schedule = Interval(at("2026-12-25 00:00"), 60)
+        self.assertEqual(next_run(schedule, at("2026-12-25 10:00:01"), not_before=at("2026-12-25 10:00:00")),
+                         at("2026-12-25 11:00"))
+        # Tạo lúc 09:59:59.x: điểm 10:00:00 nằm sau, được chạy
+        self.assertEqual(next_run(schedule, at("2026-12-25 10:00:01"), not_before=at("2026-12-25 09:59:59")),
+                         at("2026-12-25 10:00"))
+        # Điểm lịch có phần lẻ của giây (chỉ đặt được qua API) cũng so trên giây chẵn
+        odd = Once(datetime(2026, 12, 25, 10, 0, 0, 500000))
+        self.assertIsNone(next_run(odd, at("2026-12-25 10:00:02"), not_before=at("2026-12-25 10:00:00")))
+
+    def test_simulated_scheduler_with_not_before(self):
+        schedule = Interval(at("2026-12-25 00:00"), 30)
+        started = self._simulate(schedule, at("2026-12-25 01:02:00"), at("2026-12-25 03:01"), 37,
+                                 not_before=at("2026-12-25 01:02:00"))
+        self.assertEqual(started, [at("2026-12-25 01:30"), at("2026-12-25 02:00"), at("2026-12-25 02:30"),
+                                   at("2026-12-25 03:00")])
+
     # ----- bộ lập lịch giả: xem theo nhịp, trả kết quả lại làm phiên gần nhất -----
 
-    def _simulate(self, schedule, start, stop, tick_seconds, skip=()):
+    def _simulate(self, schedule, start, stop, tick_seconds, skip=(), not_before=None):
         """Chạy một bộ lập lịch giả từ start tới stop, mỗi nhịp tick_seconds giây. `skip` là các
         khoảng (từ, đến) mà máy chủ tắt. Trả về danh sách scheduled_for đã tạo phiên."""
         started, last, now = [], None, start
         while now <= stop:
             if not any(a <= now < b for a, b in skip):
-                due = next_run(schedule, now, last)
+                due = next_run(schedule, now, last, not_before=not_before)
                 if due is not None and due <= now:
                     started.append(due)
                     last = due
@@ -717,6 +774,56 @@ class ScanTargetApiTests(unittest.TestCase):
         renamed = self.update(stale, name=self.unique("Đổi tên"), addresses=["10.9.9.9"])
         self.assertEqual(datetime.fromisoformat(renamed["schedule"]["run_at"]), old)
         self.assertEqual(renamed["addresses"], ["10.9.9.9"])
+
+    def test_point_just_before_create_enable_or_schedule_change_is_not_due(self):
+        """Mốc "lịch bắt đầu tính từ lúc nào" đọc từ audit_log: điểm lịch vừa qua trước khi mục
+        tiêu được tạo, được bật lại hoặc được đổi lịch thì không phải lần chạy kế tiếp."""
+        def is_due(target):
+            return datetime.fromisoformat(target["next_run_at"]) <= datetime.now()
+
+        def age_audit_rows(target_id):
+            # Đẩy mọi dòng nhật ký của mục tiêu về 1 giờ trước: như thể các thao tác xảy ra từ lâu
+            self.execute("UPDATE audit_log SET created_at = :at WHERE object_type = 'scan_target' AND object_id = :id",
+                         at=datetime.now() - timedelta(hours=1), id=target_id)
+
+        # Lưới mỗi giờ, có một điểm cách đây 2 phút (còn trong 5 phút cho phép trễ)
+        point = minute(datetime.now() - timedelta(minutes=2))
+        grid = dict(schedule_kind="interval", starts_at=iso(point - timedelta(hours=5)), every_minutes=60)
+
+        # 1. Vừa tạo
+        target = self.create(**grid)
+        self.assertEqual(datetime.fromisoformat(target["next_run_at"]), point + timedelta(hours=1))
+        age_audit_rows(target["id"])  # tạo từ 1 giờ trước thì điểm đó là tới giờ: mốc đúng là đọc từ nhật ký
+        aged = self.get(target["id"])
+        self.assertEqual(datetime.fromisoformat(aged["next_run_at"]), point)
+        self.assertTrue(is_due(aged))
+
+        # 2. Vừa bật lại
+        for enabled in (False, True):
+            status, data = self.infra.call("PUT", f"/api/scan-targets/{target['id']}/enabled", {"enabled": enabled})
+            self.assertEqual(status, 200, data)
+        self.assertEqual(datetime.fromisoformat(data["next_run_at"]), point + timedelta(hours=1))
+        self.assertFalse(is_due(data))
+        age_audit_rows(target["id"])
+        self.assertTrue(is_due(self.get(target["id"])))
+
+        # 3. Vừa đổi lịch (sang một lưới khác cũng có điểm cách đây 2 phút)
+        changed = self.update(self.get(target["id"]), starts_at=iso(point - timedelta(hours=2)), every_minutes=120)
+        self.assertEqual(datetime.fromisoformat(changed["next_run_at"]), point + timedelta(hours=2))
+        age_audit_rows(target["id"])
+        self.assertTrue(is_due(self.get(target["id"])))
+
+        # Sửa tên hay địa chỉ không phải là đổi lịch: điểm đang tới giờ vẫn tới giờ
+        renamed = self.update(self.get(target["id"]), name=self.unique("Đổi tên"))
+        self.assertTrue(is_due(renamed))
+        # Danh sách và chi tiết tính cùng một kết quả
+        status, listed = self.infra.call("GET", "/api/scan-targets")
+        self.assertEqual(next(t for t in listed if t["id"] == target["id"])["next_run_at"], renamed["next_run_at"])
+
+        # Lịch một lần đặt vào thời điểm vừa qua 2 phút: trước đây được nhận rồi chạy ngay, nay bị từ chối
+        self.assert_field_error(
+            self.infra.call("POST", "/api/scan-targets", self.body(schedule_kind="once", run_at=iso(point))),
+            "run_at", "đã qua")
 
     # ---------- bật / tắt, xóa, phiên quét ----------
 

@@ -1,8 +1,8 @@
 """Lịch quét của một mục tiêu: lần chạy kế tiếp là lúc nào (NV-1.1.2).
 
 Module này không đọc và không ghi database, không import models hay FastAPI. Route dùng `next_run`
-để hiện "Lần chạy kế tiếp"; bộ lập lịch của NV-1.1.3 dùng lại đúng hàm đó để biết lúc nào tạo
-phiên: giá trị trả về chính là `scan_run.scheduled_for` của phiên sẽ tạo.
+để hiện "Lần chạy kế tiếp"; bộ lập lịch (services/scan_runs.py) dùng lại đúng hàm đó để biết lúc
+nào tạo phiên: giá trị trả về chính là `scan_run.scheduled_for` của phiên sẽ tạo.
 
 Mọi thời điểm là giờ máy chủ, không kèm múi giờ (cùng kiểu với các cột DateTime khác).
 
@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
 # Một điểm lịch đã qua mà chưa có phiên thì vẫn được chạy nếu mới qua không lâu hơn khoảng này:
-# bộ lập lịch chỉ xem theo nhịp nên luôn thấy điểm lịch trễ vài giây. Lỡ lâu hơn (máy chủ tắt,
-# mục tiêu đang tắt, lịch vừa đặt) thì bỏ hẳn điểm đó, không chạy bù: không ai muốn một lần quét
-# đặt lúc 2 giờ đêm lại chạy lúc 10 giờ sáng.
+# bộ lập lịch chỉ xem theo nhịp nên luôn thấy điểm lịch trễ vài giây. Lỡ lâu hơn (máy chủ tắt)
+# thì bỏ hẳn điểm đó, không chạy bù: không ai muốn một lần quét đặt lúc 2 giờ đêm lại chạy lúc
+# 10 giờ sáng. Điểm lịch nằm trước lúc mục tiêu được tạo, được bật lại hay được đổi lịch thì
+# không chạy dù còn trong khoảng này (tham số not_before của next_run).
 MISSED_GRACE = timedelta(minutes=5)
 
 WEEKDAY_LABELS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")  # 0 = thứ Hai … 6 = Chủ nhật
@@ -98,12 +99,17 @@ def _after(schedule: Schedule, moment: datetime) -> datetime | None:
 
 
 def next_run(schedule: Schedule | None, now: datetime, last_scheduled_for: datetime | None = None,
-             grace: timedelta = MISSED_GRACE) -> datetime | None:
+             grace: timedelta = MISSED_GRACE, not_before: datetime | None = None) -> datetime | None:
     """Điểm lịch kế tiếp cần chạy, hoặc None khi không còn lần nào.
 
     - `last_scheduled_for`: `scheduled_for` lớn nhất trong các phiên theo lịch của mục tiêu (None
       khi chưa có). Phiên đó có thể sinh từ một lịch cũ của mục tiêu, nên không giả định nó nằm
       trên các điểm của lịch hiện tại.
+    - `not_before`: thời điểm mục tiêu được tạo, được bật lại hoặc được đổi lịch lần gần nhất (None
+      = không rõ, không chặn gì). Điểm lịch không nằm SAU mốc này thì không bao giờ chạy: người vừa
+      tạo mục tiêu lúc 10:02 không chờ một lần quét "của 10:00". Mốc lấy từ nhật ký kiểm toán nên
+      đã mất phần lẻ của giây; vì vậy so trên giây chẵn và so chặt, điểm lịch rơi vào đúng giây
+      của mốc cũng bị bỏ.
     - Kết quả không sau `now` nghĩa là ĐÃ ĐẾN HẠN: bộ lập lịch tạo phiên với scheduled_for bằng
       đúng giá trị này. Kết quả luôn là một điểm lịch, không bao giờ là `now`, nên unique
       (target_id, scheduled_for) của scan_run chặn được việc chạy trùng.
@@ -117,7 +123,8 @@ def next_run(schedule: Schedule | None, now: datetime, last_scheduled_for: datet
         return None
     due = _at_or_before(schedule, now)
     if (due is not None and now - due <= grace
-            and (last_scheduled_for is None or due > last_scheduled_for)):
+            and (last_scheduled_for is None or due > last_scheduled_for)
+            and (not_before is None or due.replace(microsecond=0) > not_before)):
         return due
     floor = now if last_scheduled_for is None or last_scheduled_for < now else last_scheduled_for
     return _after(schedule, floor)
