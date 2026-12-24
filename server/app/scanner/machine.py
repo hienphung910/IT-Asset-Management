@@ -258,7 +258,8 @@ def _scan(result: HostResult, probe: ProbeResult, creds: list[Credential], optio
             continue
         if protocol == "snmp" and not snmp_checked:
             snmp_checked = True
-            if _snmp_closed(ip, options):
+            # Chỉ hỏi cổng UDP khi kết nối thật; với hàm kết nối giả của test thì không gửi gói nào
+            if connect is default_connect and _snmp_closed(ip, options):
                 skip_protocols.add("snmp")
                 extra.append("Cổng SNMP (%d/UDP) đóng." % options.snmp_port)
                 extra_kinds.add(errors.UNREACHABLE)

@@ -6,3 +6,6 @@ cryptography>=42      # PyMySQL cần khi đăng nhập MySQL 8 (caching_sha2_pa
 python-dotenv>=1.0
 qrcode[pil]>=7.4
 argon2-cffi>=23.1    # băm mật khẩu tài khoản (Argon2id)
+paramiko>=3.4        # quét không cần agent: SSH tới máy Linux, macOS (app/scanner/via_ssh.py)
+pywinrm>=0.5         # quét không cần agent: WinRM tới máy Windows, xác thực NTLM (app/scanner/via_winrm.py)
+pysnmp>=7.1          # quét không cần agent: SNMP v2c, v3 tới thiết bị mạng, máy in, UPS (app/scanner/via_snmp.py)

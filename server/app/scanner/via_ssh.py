@@ -495,7 +495,12 @@ def connect(host: str, credential: Credential, *, port: int = DEFAULT_PORT, time
         except (paramiko.SSHException, OSError, EOFError):
             raise ScanError(errors.PROTOCOL, f"Cổng {port} mở nhưng máy đích không bắt tay SSH được "
                                              "(không phải dịch vụ SSH, hoặc thuật toán quá cũ).") from None
-        host_key = host_key_text(transport.get_remote_server_key())
+        try:
+            # start_client hết thời gian chờ thì chỉ trả về chứ không ném lỗi; khi đó chưa có khóa máy chủ
+            host_key = host_key_text(transport.get_remote_server_key())
+        except paramiko.SSHException:
+            raise ScanError(errors.TIMEOUT, f"Hết thời gian chờ khi bắt tay SSH ở cổng {port} "
+                                            "(cổng mở nhưng máy đích không trả lời).") from None
         if known and host_key not in known:
             raise ScanError(errors.HOST_KEY, "Khóa máy chủ SSH của máy này đã đổi so với lần trước "
                                              f"(lần này là {host_key}). Chưa gửi thông tin xác thực. Nếu máy vừa "
