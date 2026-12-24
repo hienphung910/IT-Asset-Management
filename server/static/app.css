@@ -350,6 +350,49 @@
   td.cred-targets { min-width: 160px; max-width: 320px; }
   td.cred-changes { min-width: 220px; max-width: 420px; font-size: 13px; }
 
+  /* ===================== Mục tiêu quét, danh sách loại trừ, lịch quét ===================== */
+  /* Bảy cột phải vừa vùng nội dung của màn 1366 px: ô hẹp hơn bảng khác, các cột chữ dài được xuống dòng */
+  table.targets th, table.targets td { padding-left: 12px; padding-right: 12px; }
+  table.targets th:first-child, table.targets td:first-child { padding-left: 16px; }
+  table.targets th:last-child, table.targets td:last-child { padding-right: 16px; }
+  table.targets .cell-name { min-width: 120px; }
+  table.targets .row-actions { gap: 4px; }
+  td.target-addresses { min-width: 150px; }
+  td.target-creds { min-width: 150px; }
+  td.target-schedule { min-width: 130px; }
+  td.target-next { min-width: 84px; }
+  td.target-next > .mono { display: inline-block; }
+  details.more summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 2px 0; }
+  ol.cred-order { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; }
+  ol.cred-order-edit { gap: 0; max-width: 720px; }
+  ol.cred-order-edit li { padding: 8px 0; border-bottom: 1px dashed var(--line); }
+  ol.cred-order-edit li > .cred-order-name { display: inline-block; min-width: min(360px, 55%); font-weight: 500; vertical-align: middle; }
+  ol.cred-order-edit li > .row-actions { display: inline-flex; vertical-align: middle; }
+  .excl-form { padding: 16px; border-top: 1px solid var(--line); }
+  .target-form h2 { margin-bottom: 12px; }
+  .target-form > .field-hint { display: block; margin-top: 12px; max-width: 900px; }
+  .target-form .cred-add { margin-top: 12px; }
+  .target-schedule-fields { margin-top: 16px; }
+  textarea.address-input { font: 400 13px/1.6 var(--font-mono); min-height: 132px; }
+  .every-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 8px; }
+  .every-row .field-error { grid-column: 1 / -1; }
+  .weekly-rows { display: flex; flex-direction: column; gap: 12px; }
+  .weekly-row { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .weekly-row > label { width: 150px; }
+  .weekly-row > .btn { margin-bottom: 3px; }
+  fieldset.day-pick { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; padding: 0; border: 0; min-width: 0; }
+  fieldset.day-pick legend { padding: 0; margin-bottom: 6px; font-weight: 500; font-size: 13px; }
+  fieldset.day-pick label {
+    flex-direction: row; align-items: center; gap: 6px; height: 38px; padding: 0 10px; cursor: pointer;
+    border: 1px solid var(--ctl-border); border-radius: var(--r-ctl); background: var(--surface);
+  }
+  fieldset.day-pick label:has(input:checked) { border-color: var(--ink); background: var(--surface-2); }
+  fieldset.day-pick input { width: 15px; height: 15px; padding: 0; margin: 0; accent-color: var(--ink); }
+  /* Ô ngày của M.dateInput: luật "input" ở trên thắng các luật .date-in của style.css, đặt lại ở đây */
+  .date-in > input[data-date] { padding-right: 40px; }
+  .date-in > .date-native { width: 38px; height: 38px; padding: 0; border: 0; }
+  .date-in > .field-error { display: block; margin-top: 6px; }
+
   /* ===================== Màn hình nhỏ ===================== */
   @media (max-width: 1000px) {
     .detail-grid { grid-template-columns: 1fr; }

@@ -154,6 +154,9 @@ const FIELD_LABELS = {
   kind: "Loại", private_key: "Khóa riêng", passphrase: "Passphrase", community: "Chuỗi community",
   auth_protocol: "Thuật toán xác thực", auth_password: "Mật khẩu xác thực",
   priv_protocol: "Mã hóa", priv_password: "Mật khẩu mã hóa",
+  addresses: "Địa chỉ", address: "Địa chỉ", credential_ids: "Bộ thông tin xác thực",
+  schedule_kind: "Kiểu lịch", run_at: "Thời điểm chạy", starts_at: "Thời điểm bắt đầu",
+  every_minutes: "Chu kỳ lặp", weekly: "Lịch theo tuần", enabled: "Trạng thái bật / tắt",
 };
 // Agent (Module 1). MATCHED_BY: máy được gắn với tài sản nhờ đâu (Agent.matched_by phía server)
 const MATCHED_BY = {
@@ -161,8 +164,12 @@ const MATCHED_BY = {
   hostname: "Tự khớp theo tên máy", manual: "Gắn bằng tay", created: "Tài sản tạo từ máy này",
 };
 const PLATFORMS = { linux: "Linux", windows: "Windows", macos: "macOS" };
+// Tên ô nhập của một lỗi Pydantic: phần tử là chữ cuối cùng của loc. Lỗi của một phần tử trong danh sách
+// có loc kết thúc bằng số thứ tự (["body", "addresses", 2]); lấy nguyên số đó thì form.elements[2] sẽ
+// đánh dấu nhầm một ô không liên quan.
+const errorField = e => [...(e.loc || [])].reverse().find(x => typeof x === "string");
 function validationMessage(e) {
-  const field = FIELD_LABELS[e.loc?.[e.loc.length - 1]] || "";
+  const field = FIELD_LABELS[errorField(e)] || "";
   switch (e.type) {
     case "missing":
     case "string_type": return field ? `Chưa nhập ${field}.` : "Còn thiếu thông tin bắt buộc.";
@@ -191,7 +198,7 @@ async function api(path, { method = "GET", body } = {}) {
     const d = data?.detail;
     if (typeof d === "string") message = d;
     else if (Array.isArray(d)) {
-      fieldErrors = d.map(e => ({ field: e.loc?.[e.loc.length - 1], message: validationMessage(e) }));
+      fieldErrors = d.map(e => ({ field: errorField(e), message: validationMessage(e) }));
       message = [...new Set(fieldErrors.map(f => f.message))].join(" ");
     } else if (d && d.message) {
       message = d.message;
@@ -1959,6 +1966,410 @@ async function viewScanCredentialForm(id) {
   };
 }
 
+// ===================== Mục tiêu quét, danh sách loại trừ, lịch quét (NV-1.1.2) =====================
+// Kiểu lịch: cùng mã với ScheduleKind trong app/schemas.py
+const SCHEDULE_KINDS = { none: "Không có lịch", once: "Chạy một lần", interval: "Lặp theo chu kỳ", weekly: "Theo tuần" };
+const WEEKDAYS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];  // 0 = thứ Hai … 6 = Chủ nhật, như phía server
+const WEEKDAY_NAMES = ["thứ Hai", "thứ Ba", "thứ Tư", "thứ Năm", "thứ Sáu", "thứ Bảy", "Chủ nhật"];
+const INTERVAL_UNITS = [["1", "phút"], ["60", "giờ"], ["1440", "ngày"]];
+// Cùng giới hạn với server (SCAN_INTERVAL_MIN_MINUTES / SCAN_INTERVAL_MAX_MINUTES trong app/schemas.py)
+const SCAN_INTERVAL_MIN_MINUTES = 5;
+const SCAN_INTERVAL_MAX_MINUTES = 365 * 24 * 60;
+const TARGET_ADDRESS_PREVIEW = 4;  // số dòng địa chỉ hiện sẵn ở bảng; phần còn lại nằm trong ô mở rộng
+
+// Thời điểm của lịch là giờ máy chủ, không kèm múi giờ: "2026-12-25T08:00:00". Tách chuỗi chứ không
+// qua Date, để múi giờ của trình duyệt không làm lệch giờ hiện ra.
+function serverMoment(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(s || "");
+  return m ? { date: `${m[3]}/${m[2]}/${m[1]}`, time: `${m[4]}:${m[5]}` } : { date: "", time: "" };
+}
+function fmtServerMinute(s) {
+  const m = serverMoment(s);
+  return m.date ? `${m.date} ${m.time}` : (s || "");
+}
+
+async function viewScanTargets() {
+  const manage = can("scan.manage");
+  const [targets, exclusions] = await Promise.all([api("/scan-targets"), api("/scan-exclusions")]);
+
+  const lines = list => list.map(a => `<div class="mono">${esc(a)}</div>`).join("");
+  const addressCell = t => {
+    const rest = t.addresses.slice(TARGET_ADDRESS_PREVIEW);
+    return lines(t.addresses.slice(0, TARGET_ADDRESS_PREVIEW))
+      + (rest.length ? `<details class="more"><summary>và ${rest.length} dòng khác</summary>${lines(rest)}</details>` : "")
+      + `<div class="cell-sub">${t.address_count} địa chỉ sẽ dò</div>`;
+  };
+  const credCell = t => t.credentials.length
+    ? `<ol class="cred-order">${t.credentials.map(c => `<li>${esc(c.name)} <span class="muted">${esc(CRED_KINDS[c.kind] || c.kind)}</span></li>`).join("")}</ol>`
+    : `<span class="muted">Không gắn bộ nào, chỉ dò máy</span>`;
+  const nextCell = t => !t.enabled ? `<span class="muted">Đang tắt</span>`
+    : t.next_run_at ? fmtServerMinute(t.next_run_at).split(" ").map(part => `<span class="mono">${esc(part)}</span>`).join(" ")
+    : `<span class="muted">${t.schedule.kind === "none" ? "Không có lịch" : "Không còn lần chạy nào"}</span>`;
+
+  $app.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Mục tiêu và lịch quét</h1>
+        <p class="subtitle">Vùng mạng và máy mà máy chủ quét không cần agent, kèm các bộ thông tin xác thực dùng để đăng nhập và lịch chạy.</p>
+      </div>
+      ${manage ? `<a class="btn btn-primary" href="#/discovery/targets/new">+ Thêm mục tiêu quét</a>` : ""}
+    </div>
+    <section class="panel table-panel">
+      <div class="toolbar"><h2>Mục tiêu quét (${targets.length})</h2></div>
+      <div class="table-scroll"><table class="targets">
+        <thead><tr><th>Tên</th><th>Địa chỉ</th><th class="wrap">Bộ thông tin xác thực (theo thứ tự thử)</th><th>Lịch</th><th class="wrap">Lần chạy kế tiếp</th><th>Trạng thái</th>${manage ? "<th></th>" : ""}</tr></thead>
+        <tbody id="target-rows">
+          ${targets.map(t => `
+            <tr>
+              <td class="wrap"><div class="cell-name">${esc(t.name)}</div></td>
+              <td class="wrap target-addresses">${addressCell(t)}</td>
+              <td class="wrap target-creds">${credCell(t)}</td>
+              <td class="wrap target-schedule">${esc(t.schedule_text)}</td>
+              <td class="wrap target-next">${nextCell(t)}</td>
+              <td><span class="led ${t.enabled ? "s-ready" : "s-archived"}">${t.enabled ? "Đang bật" : "Đã tắt"}</span></td>
+              ${manage ? `<td><div class="row-actions">
+                <a class="btn btn-sm" href="#/discovery/targets/${t.id}">Sửa</a>
+                <button class="btn btn-sm" data-toggle="${t.id}">${t.enabled ? "Tắt" : "Bật"}</button>
+                <button class="btn btn-sm" data-del="${t.id}">Xóa</button>
+              </div></td>` : ""}
+            </tr>`).join("") || emptyRow(manage ? 7 : 6, manage ? 'Chưa có mục tiêu quét nào. Bấm "+ Thêm mục tiêu quét" để khai báo mục tiêu đầu tiên.' : "Chưa có mục tiêu quét nào.")}
+        </tbody>
+      </table></div>
+      <p class="table-foot">Giờ của lịch tính theo đồng hồ của máy chủ. Mục tiêu đang tắt không chạy theo lịch.</p>
+    </section>
+    <section class="panel table-panel">
+      <div class="toolbar"><h2>Danh sách loại trừ (${exclusions.length})</h2></div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Địa chỉ</th><th>Ghi chú</th>${manage ? "<th></th>" : ""}</tr></thead>
+        <tbody id="excl-rows">
+          ${exclusions.map(x => `
+            <tr>
+              <td class="mono">${esc(x.address)}</td>
+              <td class="wrap">${x.note ? esc(x.note) : `<span class="muted">Không có ghi chú</span>`}</td>
+              ${manage ? `<td><div class="row-actions"><button class="btn btn-sm" data-del="${x.id}">Xóa</button></div></td>` : ""}
+            </tr>`).join("") || emptyRow(manage ? 3 : 2, "Chưa có địa chỉ nào bị loại trừ.")}
+        </tbody>
+      </table></div>
+      <p class="table-foot">Địa chỉ trong danh sách này không bị quét, dù nằm trong mục tiêu nào.</p>
+      ${manage ? `
+        <form id="excl-form" class="inline-form excl-form" novalidate autocomplete="off">
+          <label for="x-address"><span>Địa chỉ <span class="req">*</span></span>
+            <input id="x-address" name="address" maxlength="255" spellcheck="false" placeholder="VD: 10.10.3.201 hoặc 10.10.3.0/28">
+            <small class="field-hint">Một địa chỉ IPv4, một dải (10.10.3.10-10.10.3.20) hoặc một CIDR. Không nhận tên máy.</small>
+          </label>
+          <label for="x-note"><span>Ghi chú</span>
+            <input id="x-note" name="note" maxlength="255" placeholder="VD: Máy chủ kế toán, không được dò">
+          </label>
+          <button class="btn">Thêm vào danh sách</button>
+        </form>` : ""}
+    </section>`;
+  if (!manage) return;
+
+  $app.querySelector("#target-rows").onclick = async e => {
+    const toggle = e.target.closest("[data-toggle]"), del = e.target.closest("[data-del]");
+    if (!toggle && !del) return;
+    const t = targets.find(x => x.id === Number((toggle || del).dataset[toggle ? "toggle" : "del"]));
+    try {
+      if (toggle) {
+        await api(`/scan-targets/${t.id}/enabled`, { method: "PUT", body: { enabled: !t.enabled } });
+        toast(t.enabled ? `Đã tắt mục tiêu "${t.name}"` : `Đã bật mục tiêu "${t.name}"`);
+      } else {
+        if (!confirm(`Xóa mục tiêu quét "${t.name}"? Địa chỉ và lịch của mục tiêu bị xóa theo; các bộ thông tin xác thực thì còn nguyên.`)) return;
+        await api(`/scan-targets/${t.id}`, { method: "DELETE" });
+        toast(`Đã xóa mục tiêu quét "${t.name}"`);
+      }
+    } catch (err) {
+      showError(err);  // mục tiêu đã có phiên quét: server từ chối xóa và nhắc tắt
+    }
+    viewScanTargets().catch(showError);
+  };
+
+  $app.querySelector("#excl-rows").onclick = async e => {
+    const btn = e.target.closest("[data-del]");
+    if (!btn) return;
+    const x = exclusions.find(item => item.id === Number(btn.dataset.del));
+    if (!confirm(`Bỏ ${x.address} khỏi danh sách loại trừ? Từ lần quét sau, địa chỉ này sẽ bị quét nếu nằm trong một mục tiêu.`)) return;
+    try {
+      await api(`/scan-exclusions/${x.id}`, { method: "DELETE" });
+      toast(`Đã bỏ ${x.address} khỏi danh sách loại trừ`);
+    } catch (err) {
+      showError(err);
+    }
+    viewScanTargets().catch(showError);
+  };
+
+  const exclForm = $app.querySelector("#excl-form");
+  watchFieldErrors(exclForm);
+  exclForm.onsubmit = async e => {
+    e.preventDefault();
+    if (!checkFields(exclForm, [{ name: "address", label: "địa chỉ", required: true }])) return;
+    try {
+      const out = await api("/scan-exclusions", { method: "POST", body: { address: exclForm.address.value, note: exclForm.note.value } });
+      toast(`Đã thêm ${out.address} vào danh sách loại trừ`);
+      viewScanTargets().catch(showError);
+    } catch (err) {
+      showFormError(exclForm, err);  // tên máy, sai dạng, trùng: báo ngay tại ô Địa chỉ
+    }
+  };
+}
+
+// Form thêm / sửa một mục tiêu. Danh sách bộ để chọn lấy từ /scan-targets/credential-options (chỉ id,
+// tên, loại; cần scan.manage, không cần scan.credential.manage). Bật / tắt làm ở bảng, không ở form này.
+async function viewScanTargetForm(id) {
+  const [saved, options] = await Promise.all([
+    id ? api(`/scan-targets/${id}`) : null,
+    api("/scan-targets/credential-options"),
+  ]);
+  const optionById = new Map(options.map(o => [o.id, o]));
+  const sched = saved?.schedule;
+  const everyParts = minutes => minutes == null ? { value: "", unit: "60" }
+    : minutes % 1440 === 0 ? { value: String(minutes / 1440), unit: "1440" }
+    : minutes % 60 === 0 ? { value: String(minutes / 60), unit: "60" } : { value: String(minutes), unit: "1" };
+  // Lịch theo tuần lưu từng cặp (ngày, giờ); form gom các ngày chạy cùng một giờ vào một dòng
+  const weeklyRows = () => {
+    const byTime = new Map();
+    for (const slot of sched?.weekly || []) {
+      const at = slot.at_time.slice(0, 5);
+      if (!byTime.has(at)) byTime.set(at, new Set());
+      byTime.get(at).add(slot.weekday);
+    }
+    const rows = [...byTime].map(([time, days]) => ({ time, days }));
+    return rows.length ? rows : [{ time: "", days: new Set() }];
+  };
+  // Những gì đang nhập ở hai phần vẽ lại được (danh sách bộ, các ô của lịch)
+  const state = {
+    credIds: saved ? saved.credentials.map(c => c.id) : [],
+    kind: sched?.kind ?? "none",
+    once: serverMoment(sched?.run_at),
+    start: serverMoment(sched?.starts_at),
+    every: everyParts(sched?.every_minutes),
+    weekly: weeklyRows(),
+  };
+
+  $app.innerHTML = `
+    <div>
+      <a class="back" href="#/discovery/targets">← Mục tiêu và lịch quét</a>
+      <h1>${id ? "Sửa mục tiêu quét" : "Thêm mục tiêu quét"}</h1>
+    </div>
+    <form id="target-form" class="panel target-form" novalidate autocomplete="off">
+      <div class="form-grid">
+        <label for="t-name"><span>Tên mục tiêu <span class="req">*</span></span>
+          <input id="t-name" name="name" maxlength="150" value="${esc(saved?.name ?? "")}" placeholder="VD: Văn phòng Hà Nội tầng 3">
+        </label>
+        <label class="full" for="t-addresses"><span>Địa chỉ <span class="req">*</span></span>
+          <textarea id="t-addresses" name="addresses" class="address-input" rows="6" spellcheck="false"
+            placeholder="192.168.1.0/24&#10;192.168.2.10-192.168.2.50&#10;10.0.0.5&#10;may-chu-01.congty.local">${esc((saved?.addresses ?? []).join("\n"))}</textarea>
+          <small class="field-hint">Mỗi dòng một địa chỉ: một CIDR (192.168.1.0/24), một dải (192.168.1.10-192.168.1.50, viết gọn 192.168.1.10-50), một địa chỉ IPv4 hoặc một tên máy. Một mục tiêu có tối đa 4096 địa chỉ. Tên máy chỉ được phân giải lúc quét.</small>
+        </label>
+      </div>
+      ${saved && !saved.enabled ? `<small class="field-hint">Mục tiêu này đang tắt nên không chạy theo lịch. Bật lại ở bảng mục tiêu.</small>` : ""}
+
+      <hr class="divider">
+      <h2>Bộ thông tin xác thực sẽ thử</h2>
+      <div id="target-creds"></div>
+      <small class="field-hint">Với mỗi máy tìm thấy, máy chủ thử theo từng nhóm giao thức: trước hết các bộ Windows (WinRM) nếu máy mở cổng 5985 hoặc 5986, rồi các bộ SSH nếu máy mở cổng 22, cuối cùng là các bộ SNMP (v2c và v3 chung một nhóm). Thứ tự ở đây chỉ quyết định bộ nào thử trước trong cùng một nhóm; bộ đầu tiên đăng nhập và thu được dữ liệu sẽ được dùng. Sau 3 lần sai thông tin xác thực liên tiếp trên một máy, các bộ có tài khoản không được thử tiếp với máy đó, nên đặt bộ dễ đúng nhất lên trước.</small>
+
+      <hr class="divider">
+      <h2>Lịch quét</h2>
+      <div class="form-grid">
+        <label for="t-kind"><span>Kiểu lịch</span>
+          <select id="t-kind" name="schedule_kind">
+            ${Object.entries(SCHEDULE_KINDS).map(([k, label]) => `<option value="${k}" ${k === state.kind ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+      <div id="target-schedule" class="target-schedule-fields"></div>
+      <small class="field-hint">Giờ tính theo đồng hồ của máy chủ. Lần chạy bị lỡ quá 5 phút (máy chủ tắt, mục tiêu đang tắt) thì bỏ qua, không chạy bù.</small>
+
+      <div class="form-actions">
+        <button class="btn btn-primary">${id ? "Lưu thay đổi" : "Thêm mục tiêu quét"}</button>
+        <a class="btn" href="#/discovery/targets">Hủy</a>
+      </div>
+    </form>`;
+
+  const form = $app.querySelector("#target-form");
+  const credBox = $app.querySelector("#target-creds");
+  const schedBox = $app.querySelector("#target-schedule");
+  watchFieldErrors(form);
+
+  // ----- Các bộ thông tin xác thực, theo thứ tự thử -----
+  const renderCreds = () => {
+    const chosen = state.credIds.map(i => optionById.get(i)).filter(Boolean);
+    const free = options.filter(o => !state.credIds.includes(o.id));
+    credBox.innerHTML = `
+      ${chosen.length ? `<ol class="cred-order cred-order-edit">${chosen.map((c, i) => `
+        <li>
+          <span class="cred-order-name">${esc(c.name)} <span class="muted">${esc(CRED_KINDS[c.kind] || c.kind)}</span></span>
+          <span class="row-actions">
+            <button type="button" class="btn btn-sm" data-move="${i}" data-by="-1" ${i === 0 ? "disabled" : ""} aria-label="Đưa bộ ${esc(c.name)} lên trước">Lên</button>
+            <button type="button" class="btn btn-sm" data-move="${i}" data-by="1" ${i === chosen.length - 1 ? "disabled" : ""} aria-label="Đưa bộ ${esc(c.name)} xuống sau">Xuống</button>
+            <button type="button" class="btn btn-sm" data-drop="${i}" aria-label="Gỡ bộ ${esc(c.name)} khỏi mục tiêu">Gỡ</button>
+          </span>
+        </li>`).join("")}</ol>`
+        : `<p class="muted">Chưa gắn bộ nào: mục tiêu chỉ dò xem máy nào đang hoạt động, không đăng nhập để quét sâu.</p>`}
+      <div class="form-grid cred-add">
+        <label for="t-cred-pick"><span>Thêm một bộ vào cuối danh sách</span>
+          <select id="t-cred-pick" name="cred_pick" ${free.length ? "" : "disabled"}>
+            <option value="">${free.length ? "Chọn một bộ…" : options.length ? "Đã gắn hết các bộ hiện có" : "Chưa có bộ thông tin xác thực nào"}</option>
+            ${free.map(o => `<option value="${o.id}">${esc(o.name)} (${esc(CRED_KINDS[o.kind] || o.kind)})</option>`).join("")}
+          </select>
+        </label>
+      </div>`;
+  };
+  credBox.addEventListener("click", e => {
+    const move = e.target.closest("[data-move]"), drop = e.target.closest("[data-drop]");
+    if (move) {
+      const i = Number(move.dataset.move), j = i + Number(move.dataset.by);
+      [state.credIds[i], state.credIds[j]] = [state.credIds[j], state.credIds[i]];
+    } else if (drop) {
+      state.credIds.splice(Number(drop.dataset.drop), 1);
+    } else return;
+    renderCreds();
+  });
+  credBox.addEventListener("change", e => {
+    if (e.target.name !== "cred_pick" || !e.target.value) return;
+    state.credIds.push(Number(e.target.value));
+    renderCreds();
+    credBox.querySelector("#t-cred-pick").focus();
+  });
+  renderCreds();
+
+  // ----- Các ô của lịch, đổi theo kiểu lịch -----
+  const moment = (label, dateName, timeName, value) => `
+    <label for="t-${dateName}"><span>Ngày ${label} <span class="req">*</span></span>${M.dateInput(dateName, { value: value.date })}</label>
+    <label for="t-${timeName}"><span>Giờ ${label} <span class="req">*</span></span>
+      <input id="t-${timeName}" name="${timeName}" type="time" value="${esc(value.time)}">
+    </label>`;
+  const renderSchedule = () => {
+    if (state.kind === "none") {
+      schedBox.innerHTML = `<p class="muted">Mục tiêu không có lịch thì không tự chạy.</p>`;
+    } else if (state.kind === "once") {
+      schedBox.innerHTML = `<div class="form-grid">${moment("chạy", "run_date", "run_time", state.once)}</div>`;
+    } else if (state.kind === "interval") {
+      schedBox.innerHTML = `<div class="form-grid">
+        <label for="t-every_value"><span>Lặp lại mỗi <span class="req">*</span></span>
+          <span class="every-row">
+            <input id="t-every_value" name="every_value" type="number" min="1" step="1" inputmode="numeric" value="${esc(state.every.value)}">
+            <select name="every_unit" aria-label="Đơn vị của chu kỳ lặp">
+              ${INTERVAL_UNITS.map(([v, label]) => `<option value="${v}" ${v === state.every.unit ? "selected" : ""}>${label}</option>`).join("")}
+            </select>
+          </span>
+        </label>
+        ${moment("bắt đầu", "start_date", "start_time", state.start)}
+      </div>`;
+    } else {
+      schedBox.innerHTML = `<div class="weekly-rows">
+        ${state.weekly.map((row, i) => `
+          <div class="weekly-row">
+            <fieldset class="day-pick">
+              <legend>Các ngày chạy <span class="req">*</span></legend>
+              ${WEEKDAYS.map((d, n) => `<label title="${WEEKDAY_NAMES[n]}"><input type="checkbox" value="${n}" ${row.days.has(n) ? "checked" : ""} aria-label="${WEEKDAY_NAMES[n]}"><span>${d}</span></label>`).join("")}
+            </fieldset>
+            <label for="t-w_time_${i}"><span>Giờ chạy <span class="req">*</span></span>
+              <input id="t-w_time_${i}" name="w_time_${i}" type="time" value="${esc(row.time)}">
+            </label>
+            <button type="button" class="btn btn-sm" data-drop-row="${i}" ${state.weekly.length === 1 ? "disabled" : ""}>Bỏ dòng này</button>
+          </div>`).join("")}
+        <div><button type="button" class="btn btn-sm" data-add-row>+ Thêm giờ chạy khác</button></div>
+      </div>`;
+    }
+    // M.dateInput không đặt id cho ô chữ; đặt ở đây để nhãn và dòng báo lỗi trỏ đúng ô
+    for (const el of schedBox.querySelectorAll("[data-date]")) el.id = `t-${el.name}`;
+  };
+  // Chép những gì đang nhập ở các ô của kiểu lịch hiện tại vào state, trước khi vẽ lại hoặc gửi đi
+  const remember = () => {
+    const val = name => form.elements[name]?.value ?? "";
+    if (state.kind === "once") state.once = { date: val("run_date"), time: val("run_time") };
+    else if (state.kind === "interval") {
+      state.every = { value: val("every_value"), unit: val("every_unit") };
+      state.start = { date: val("start_date"), time: val("start_time") };
+    } else if (state.kind === "weekly") {
+      state.weekly = [...schedBox.querySelectorAll(".weekly-row")].map(row => ({
+        time: row.querySelector('input[type="time"]').value,
+        days: new Set([...row.querySelectorAll('input[type="checkbox"]:checked')].map(c => Number(c.value))),
+      }));
+    }
+  };
+  form.schedule_kind.addEventListener("change", () => {
+    remember();  // state.kind còn là kiểu cũ
+    state.kind = form.schedule_kind.value;
+    renderSchedule();
+  });
+  schedBox.addEventListener("click", e => {
+    const drop = e.target.closest("[data-drop-row]");
+    if (!drop && !e.target.closest("[data-add-row]")) return;
+    remember();
+    if (drop) state.weekly.splice(Number(drop.dataset.dropRow), 1);
+    else state.weekly.push({ time: "", days: new Set() });
+    renderSchedule();
+  });
+  // Đổi ô ngày trong tuần thì bỏ báo lỗi của dòng đó (ô đánh dấu là ô giờ cùng dòng)
+  schedBox.addEventListener("change", e => {
+    if (e.target.type !== "checkbox") return;
+    const time = e.target.closest(".weekly-row").querySelector('input[type="time"]');
+    if (time.getAttribute("aria-invalid")) clearFieldError(time);
+  });
+  renderSchedule();
+
+  form.onsubmit = async e => {
+    e.preventDefault();
+    remember();
+    let ok = checkFields(form, [{ name: "name", label: "tên mục tiêu", required: true }]);
+    const bad = (input, message) => { markInvalid(input, message, ok); ok = false; };
+
+    const addresses = form.addresses.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (!addresses.length) bad(form.addresses, "Chưa nhập địa chỉ nào.");
+    const body = { name: form.name.value.trim(), addresses, credential_ids: state.credIds, schedule_kind: state.kind };
+
+    // Ngày dd/mm/yyyy và giờ HH:MM → "yyyy-mm-ddTHH:MM", ghép bằng tay: toISOString() sẽ đổi sang giờ UTC
+    const readMoment = (dateName, timeName, what) => {
+      const date = form.elements[dateName], time = form.elements[timeName];
+      const day = date.value.trim();
+      if (!day) bad(date, `Chưa nhập ngày ${what}.`);
+      else if (!M.validDate(day)) bad(date, "Ngày không hợp lệ. Nhập dạng dd/mm/yyyy.");
+      if (!time.value) bad(time, `Chưa nhập giờ ${what}.`);
+      if (!M.validDate(day) || !time.value) return null;
+      const [dd, mm, yyyy] = day.split("/");
+      return `${yyyy}-${mm}-${dd}T${time.value.slice(0, 5)}`;
+    };
+    if (state.kind === "once") {
+      body.run_at = readMoment("run_date", "run_time", "chạy");
+    } else if (state.kind === "interval") {
+      const input = form.elements.every_value, n = Number(input.value);
+      const minutes = n * Number(form.elements.every_unit.value);
+      if (!input.value.trim()) bad(input, "Chưa nhập chu kỳ lặp.");
+      else if (!Number.isInteger(n) || n < 1) bad(input, "Chu kỳ lặp phải là một số nguyên từ 1 trở lên.");
+      else if (minutes < SCAN_INTERVAL_MIN_MINUTES) bad(input, `Chu kỳ lặp ngắn nhất là ${SCAN_INTERVAL_MIN_MINUTES} phút.`);
+      else if (minutes > SCAN_INTERVAL_MAX_MINUTES) bad(input, `Chu kỳ lặp dài nhất là ${SCAN_INTERVAL_MAX_MINUTES / 1440} ngày.`);
+      body.every_minutes = minutes;
+      body.starts_at = readMoment("start_date", "start_time", "bắt đầu");
+    } else if (state.kind === "weekly") {
+      body.weekly = [];
+      state.weekly.forEach((row, i) => {
+        const time = form.elements[`w_time_${i}`];
+        if (!row.days.size && !row.time && state.weekly.length > 1) return;  // dòng bỏ trống hẳn: coi như không có
+        if (!row.days.size) bad(time, row.time ? "Chọn ít nhất một ngày cho giờ chạy này." : "Chọn ít nhất một ngày và nhập giờ chạy.");
+        else if (!row.time) bad(time, "Chưa nhập giờ chạy.");
+        else for (const weekday of row.days) body.weekly.push({ weekday, at_time: row.time.slice(0, 5) });
+      });
+      if (ok && !body.weekly.length) bad(form.elements.w_time_0, "Chọn ít nhất một ngày và nhập giờ chạy.");
+    }
+    if (!ok) return;
+
+    try {
+      const out = await api(id ? `/scan-targets/${id}` : "/scan-targets", { method: id ? "PUT" : "POST", body });
+      toast(id ? `Đã lưu thay đổi của "${out.name}"` : `Đã thêm mục tiêu quét "${out.name}"`);
+      location.hash = "#/discovery/targets";
+    } catch (err) {
+      // Tên ô của server → ô đang hiện trên form
+      const anchor = { run_at: "run_date", starts_at: "start_date", every_minutes: "every_value",
+                       weekly: "w_time_0", credential_ids: "cred_pick" };
+      for (const fe of err.fieldErrors || []) fe.field = anchor[fe.field] || fe.field;
+      showFormError(form, err);
+    }
+  };
+}
+
 // ===================== Đăng ký màn thật với khung trang =====================
 // Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
 // Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
@@ -1973,6 +2384,9 @@ const routes = [
   ["locations", () => viewSimple(SIMPLE.locations), "asset.view_all", "locations", "Vị trí"],
   ["categories", () => viewSimple(SIMPLE.categories), "asset.view_all", "categories", "Danh mục"],
   ["agents", () => viewAgents(), "asset.view_all", "agents", "Agent"],
+  ["discovery/targets", () => viewScanTargets(), "scan.view", "discovery/targets", "Mục tiêu và lịch quét"],
+  ["discovery/targets/new", () => viewScanTargetForm(null), "scan.manage", "discovery/targets", "Thêm mục tiêu quét"],
+  ["discovery/targets/:id", p => viewScanTargetForm(Number(p.id)), "scan.manage", "discovery/targets", "Sửa mục tiêu quét"],
   ["discovery/credentials", () => viewScanCredentials(), "scan.credential.manage", "discovery/credentials", "Thông tin xác thực"],
   ["discovery/credentials/new", () => viewScanCredentialForm(null), "scan.credential.manage", "discovery/credentials", "Thêm thông tin xác thực"],
   ["discovery/credentials/:id", p => viewScanCredentialForm(Number(p.id)), "scan.credential.manage", "discovery/credentials", "Sửa thông tin xác thực"],
