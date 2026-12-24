@@ -71,12 +71,32 @@ def _macs(report: dict) -> list[str]:
     return list(dict.fromkeys(m for m in found if m))
 
 
-def find_match(db: Session, agent: Agent) -> tuple[Asset | None, str | None, str | None]:
-    """Tìm tài sản ứng với máy của agent theo thứ tự serial > BIOS UUID > MAC > tên máy.
+NO_MATCH = "Không khớp tài sản nào đã có."
 
-    Trả về (tài sản, khớp theo khóa nào, None) khi chắc chắn; còn không thì
-    (None, None, lý do) và máy nằm lại ở danh sách chờ người xác nhận."""
-    report = agent.report or {}
+
+def serial_conflict(label: str, asset: Asset, serial: str) -> str:
+    """Câu lý do khi một khóa yếu hơn serial khớp nhưng serial máy báo khác serial đã ghi."""
+    return (
+        f"Trùng {label} với tài sản {asset.asset_tag} nhưng serial khác nhau (máy báo "
+        f"{serial}, tài sản ghi {asset.serial_number}). Kiểm tra rồi gắn bằng tay nếu "
+        "đúng là một máy."
+    )
+
+
+def same_serial(asset: Asset, serial: str) -> bool:
+    """Serial máy báo có trùng serial đã ghi của tài sản không (không phân biệt hoa thường)."""
+    return (asset.serial_number or "").strip().lower() == serial.lower()
+
+
+def find_asset(db: Session, report: dict, taken) -> tuple[Asset | None, str | None, str | None]:
+    """Tìm tài sản ứng với một máy theo thứ tự serial > BIOS UUID > MAC > tên máy. Dùng chung cho
+    mọi nguồn tự động: `report` là dict cùng dạng báo cáo của agent (khóa nào thiếu hoặc vô nghĩa
+    thì bỏ qua khóa đó).
+
+    `taken(asset, label)` là phần riêng của từng nguồn: trả câu lý do khi tài sản vừa khớp đang
+    bị một máy khác CÙNG NGUỒN giữ (agent khác, thiết bị quét khác), None khi còn trống.
+
+    Trả về (tài sản, khớp theo khóa nào, None) khi chắc chắn; còn không thì (None, None, lý do)."""
     serial = meaningful(report.get("serial_number"))
     uuid = meaningful(report.get("bios_uuid"))
     hostname = meaningful(report.get("hostname"))
@@ -101,22 +121,29 @@ def find_match(db: Session, agent: Agent) -> tuple[Asset | None, str | None, str
                 "Kiểm tra rồi gắn bằng tay vào đúng tài sản."
             )
         asset = found[0]
-        other = db.scalar(select(Agent).where(Agent.asset_id == asset.id, Agent.id != agent.id))
-        if other is not None:
-            return None, None, (
-                f"Khớp tài sản {asset.asset_tag} theo {label}, nhưng tài sản này đang gắn với agent "
-                f"khác ({other.hostname or f'số {other.id}'}). Nếu đây là cùng một máy vừa cài lại "
-                "agent thì thu hồi agent cũ."
-            )
-        if key != "serial" and serial and asset.serial_number \
-                and asset.serial_number.strip().lower() != serial.lower():
-            return None, None, (
-                f"Trùng {label} với tài sản {asset.asset_tag} nhưng serial khác nhau (máy báo "
-                f"{serial}, tài sản ghi {asset.serial_number}). Kiểm tra rồi gắn bằng tay nếu "
-                "đúng là một máy."
-            )
+        reason = taken(asset, label)
+        if reason is not None:
+            return None, None, reason
+        if key != "serial" and serial and asset.serial_number and not same_serial(asset, serial):
+            return None, None, serial_conflict(label, asset, serial)
         return asset, key, None
-    return None, None, "Không khớp tài sản nào đã có."
+    return None, None, NO_MATCH
+
+
+def find_match(db: Session, agent: Agent) -> tuple[Asset | None, str | None, str | None]:
+    """Tìm tài sản ứng với máy của agent (xem find_asset). Không tự gắn khi tài sản khớp đang gắn
+    với một agent khác; máy khi đó nằm lại ở danh sách chờ người xác nhận."""
+    def taken(asset: Asset, label: str) -> str | None:
+        other = db.scalar(select(Agent).where(Agent.asset_id == asset.id, Agent.id != agent.id))
+        if other is None:
+            return None
+        return (
+            f"Khớp tài sản {asset.asset_tag} theo {label}, nhưng tài sản này đang gắn với agent "
+            f"khác ({other.hostname or f'số {other.id}'}). Nếu đây là cùng một máy vừa cài lại "
+            "agent thì thu hồi agent cũ."
+        )
+
+    return find_asset(db, agent.report or {}, taken)
 
 
 def hardware_of(report: dict | None) -> dict:
