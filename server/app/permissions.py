@@ -37,8 +37,8 @@ USER_MANAGE = "user.manage"
 AGENT_MANAGE = "agent.manage"
 AGENT_LINK = "agent.link"
 # Module 1, phần quét không cần agent. Thông tin xác thực là quyền nhạy cảm nên tách riêng khỏi
-# quyền quản lý mục tiêu và phiên quét. SCAN_VIEW và SCAN_MANAGE khai báo sẵn cho mục tiêu, lịch và
-# phiên quét (NV-1.1.2, NV-1.1.3); chưa có route nào dùng.
+# quyền quản lý mục tiêu và phiên quét. SCAN_VIEW và SCAN_MANAGE dùng cho mục tiêu, lịch và danh sách
+# loại trừ (NV-1.1.2, routes/scan_targets.py); phần phiên quét (NV-1.1.3) chưa có route nào.
 SCAN_CREDENTIAL_MANAGE = "scan.credential.manage"
 SCAN_VIEW = "scan.view"
 SCAN_MANAGE = "scan.manage"
