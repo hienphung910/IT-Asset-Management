@@ -9,12 +9,16 @@ mọi cấu hình sshd ngoài thực tế đều nhận.
 """
 from __future__ import annotations
 
+import logging
 import secrets
 import socket
 import subprocess
 import threading
 
 import paramiko
+
+# Phía máy chủ thử nghiệm ghi traceback mỗi khi máy khách chỉ dò cổng rồi ngắt; không in ra khi chạy test
+logging.getLogger("paramiko").addHandler(logging.NullHandler())
 
 
 class _Handler(paramiko.ServerInterface):

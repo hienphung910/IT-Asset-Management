@@ -511,15 +511,15 @@ def connect(host: str, credential: Credential, *, port: int = DEFAULT_PORT, time
                 transport.auth_password(credential.username, credential.secret("password"))
         except paramiko.BadAuthenticationType:
             how = "khóa riêng" if pkey is not None else "mật khẩu"
-            raise ScanError(errors.PROTOCOL, f"Máy đích không nhận đăng nhập SSH bằng {how}; "
-                                             "thông tin xác thực chưa được kiểm tra.") from None
+            raise ScanError(errors.REFUSED, f"Máy đích không nhận đăng nhập SSH bằng {how}; "
+                                            "thông tin xác thực chưa được kiểm tra.", host_key=host_key) from None
         except paramiko.AuthenticationException:
-            raise ScanError(errors.AUTH, "Sai thông tin xác thực SSH.") from None
+            raise ScanError(errors.AUTH, "Sai thông tin xác thực SSH.", host_key=host_key) from None
         except (paramiko.SSHException, OSError, EOFError):
-            raise ScanError(errors.PROTOCOL, "Kết nối SSH bị ngắt khi đang đăng nhập.") from None
+            raise ScanError(errors.PROTOCOL, "Kết nối SSH bị ngắt khi đang đăng nhập.", host_key=host_key) from None
         if not transport.is_authenticated():
-            raise ScanError(errors.PROTOCOL, "Máy đích đòi thêm một bước xác thực nữa (xác thực nhiều lớp) "
-                                             "mà lõi quét không làm được.")
+            raise ScanError(errors.REFUSED, "Máy đích đòi thêm một bước xác thực nữa (xác thực nhiều lớp) "
+                                            "mà lõi quét không làm được.", host_key=host_key)
         return SshConnection(transport, host, host_key)
     except BaseException:
         if transport is not None:
