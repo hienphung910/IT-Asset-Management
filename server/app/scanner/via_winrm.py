@@ -12,8 +12,9 @@ KHÔNG KIỂM TRA DANH TÍNH MÁY ĐÍCH:
 Trong cả hai trường hợp, một máy giả mạo địa chỉ có thể nhận lượt đăng nhập. NTLM không gửi mật
 khẩu đi (chỉ gửi lời đáp cho một thử thách), nhưng lời đáp đó có thể bị chuyển tiếp tới máy khác.
 
-CHƯA CHẠY VỚI MÁY WINDOWS NÀO: hai đoạn PowerShell và đường đi qua pywinrm mới chỉ được kiểm bằng
-dữ liệu mẫu.
+CHƯA CHẠY VỚI MÁY WINDOWS NÀO. Đường đi qua pywinrm (NTLM, mã hóa nội dung, mở shell, chạy lệnh, đọc
+đầu ra) đã chạy với máy chủ thử nghiệm `tests/winrm_server.py`; hai đoạn PowerShell dưới đây thì chưa
+chạy lần nào, mới chỉ kiểm phần đọc kết quả bằng dữ liệu mẫu.
 """
 from __future__ import annotations
 
