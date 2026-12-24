@@ -1,8 +1,9 @@
 """Các bảng dữ liệu."""
-from datetime import datetime
+from datetime import datetime, time
 
 from sqlalchemy import (
-    JSON, CheckConstraint, DateTime, ForeignKey, String, Text, UniqueConstraint, func, text,
+    JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+    Time, UniqueConstraint, func, text,
 )
 from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
@@ -335,5 +336,432 @@ class AssetSoftware(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    version: Mapped[str] = mapped_column(String(100), default="")  # "" = không rõ phiên bản
+
+
+# ---------- Module 1: quét không cần agent (FR-1.1) ----------
+# 29 bảng theo TaiLieuThietKeBangQuet.md. Mọi bảng đều hẹp và đạt BCNF: không cột danh sách, không
+# JSON, không lưu giá trị suy ra được. Cột chỉ đúng cho một loại dòng nằm ở bảng con 1:1 (khóa chính
+# trùng khóa ngoại): có dòng nghĩa là có thông tin đó. Dòng 1:1 thì sửa tại chỗ, không thay bằng đối
+# tượng mới (SQLAlchemy INSERT trước DELETE và vướng khóa chính).
+# Mới chỉ thông tin xác thực (NV-1.1.1) có API; các bảng còn lại khai báo sẵn để schema đặt một lần,
+# nên chưa có relationship.
+
+# Loại của một bộ thông tin xác thực (scan_credential.kind)
+CRED_WINRM = "winrm"        # tài khoản Windows, đăng nhập qua WinRM
+CRED_SSH = "ssh"            # tài khoản SSH: mật khẩu hoặc khóa riêng
+CRED_SNMP_V2C = "snmp_v2c"  # chuỗi community
+CRED_SNMP_V3 = "snmp_v3"    # security name + mật khẩu xác thực (+ mật khẩu mã hóa)
+CRED_KINDS = [CRED_WINRM, CRED_SSH, CRED_SNMP_V2C, CRED_SNMP_V3]
+# Loại có tài khoản (dòng scan_credential_account); snmp_v2c thì không
+CRED_KINDS_WITH_ACCOUNT = [CRED_WINRM, CRED_SSH, CRED_SNMP_V3]
+
+# Đối tượng và hành động của nhật ký kiểm toán (audit_log.object_type / action)
+AUDIT_SCAN_CREDENTIAL = "scan_credential"
+AUDIT_SCAN_TARGET = "scan_target"
+AUDIT_SCAN_EXCLUSION = "scan_exclusion"
+AUDIT_CREATE = "create"
+AUDIT_VIEW = "view"
+AUDIT_UPDATE = "update"
+AUDIT_DELETE = "delete"
+AUDIT_TEST = "test"  # thử kết nối, kèm một dòng scan_credential_test
+AUDIT_USE = "use"    # một phiên quét dùng bộ thông tin xác thực
+
+
+# ----- 1. Thông tin xác thực (NV-1.1.1) -----
+
+class ScanCredential(Base):
+    """Một bộ thông tin xác thực dùng để đăng nhập khi quét. Dòng này chỉ giữ tên và loại; giá trị
+    bí mật, tài khoản và tham số SNMP v3 nằm ở ba bảng con 1:1 bên dưới.
+
+    Không có created_at / updated_at: ai làm gì, lúc nào nằm ở audit_log. Không có cột cổng: dùng
+    cổng mặc định của giao thức."""
+
+    __tablename__ = "scan_credential"
+    # audit_log.object_id trỏ về đây mà không có khóa ngoại, nên id của dòng đã xóa không được
+    # cấp lại cho dòng mới (mặc định SQLite dùng lại id lớn nhất vừa xóa).
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(150), unique=True)  # tên gợi nhớ
+    kind: Mapped[str] = mapped_column(String(20))                # winrm / ssh / snmp_v2c / snmp_v3
+
+    # Xóa bộ thì xóa luôn ba dòng con. Gán None cho account / snmp_v3 cũng xóa dòng đó
+    # (khi đổi loại); muốn sửa thì sửa thuộc tính của dòng đang có.
+    # secret chỉ nạp khi có code đọc tới (lazy mặc định): danh sách và chi tiết không bao giờ tải bản mã.
+    secret: Mapped["ScanCredentialSecret | None"] = relationship(cascade="all, delete-orphan")
+    account: Mapped["ScanCredentialAccount | None"] = relationship(
+        lazy="selectin", cascade="all, delete-orphan",
+    )
+    snmp_v3: Mapped["ScanCredentialSnmpV3 | None"] = relationship(
+        lazy="selectin", cascade="all, delete-orphan",
+    )
+
+    # Cho API: các giá trị không bí mật đọc qua bảng con
+    @property
+    def username(self) -> str | None:
+        return self.account.username if self.account else None
+
+    @property
+    def auth_protocol(self) -> str | None:
+        return self.snmp_v3.auth_protocol if self.snmp_v3 else None
+
+    @property
+    def priv_protocol(self) -> str | None:
+        return self.snmp_v3.priv_protocol if self.snmp_v3 else None
+
+
+class ScanCredentialSecret(Base):
+    """Giá trị bí mật của một bộ, đã mã hóa (services/scan_secrets.py). Không route nào trả cột
+    này ra ngoài, kể cả ở dạng bản mã."""
+
+    __tablename__ = "scan_credential_secret"
+
+    credential_id: Mapped[int] = mapped_column(ForeignKey("scan_credential.id"), primary_key=True)
+    # "v1:" + base64(nonce 12 byte + bản mã AES-256-GCM). Bản rõ là JSON các giá trị bí mật của loại.
+    ciphertext: Mapped[str] = mapped_column(Text)
+
+
+class ScanCredentialAccount(Base):
+    """Tài khoản đăng nhập của bộ. Có dòng khi loại là winrm, ssh hoặc snmp_v3 (security name)."""
+
+    __tablename__ = "scan_credential_account"
+
+    credential_id: Mapped[int] = mapped_column(ForeignKey("scan_credential.id"), primary_key=True)
+    username: Mapped[str] = mapped_column(String(150))
+
+
+class ScanCredentialSnmpV3(Base):
+    """Thuật toán của một bộ SNMP v3. Chỉ có dòng khi loại là snmp_v3."""
+
+    __tablename__ = "scan_credential_snmp_v3"
+
+    credential_id: Mapped[int] = mapped_column(ForeignKey("scan_credential.id"), primary_key=True)
+    auth_protocol: Mapped[str] = mapped_column(String(10))         # SHA / SHA256 / MD5
+    priv_protocol: Mapped[str | None] = mapped_column(String(10))  # AES / DES; trống = không mã hóa
+
+
+# ----- 2. Nhật ký kiểm toán -----
+
+class AuditLog(Base):
+    """Nhật ký kiểm toán: ai (hoặc hệ thống) làm gì với đối tượng nào, lúc nào, từ địa chỉ nào.
+    Chỉ ghi qua services/audit.py và không có route sửa hay xóa.
+
+    object_id cố ý không có khóa ngoại: dòng nhật ký phải còn lại sau khi đối tượng bị xóa. Tên
+    của đối tượng không chụp lại ở đây mà nằm ở audit_log_change (field = "name")."""
+
+    __tablename__ = "audit_log"
+    __table_args__ = (Index("ix_audit_log_object", "object_type", "object_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)  # giờ máy chủ, do services/audit.py đặt
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))  # trống = hệ thống
+    actor_ip: Mapped[str | None] = mapped_column(String(45))
+    object_type: Mapped[str] = mapped_column(String(30))  # scan_credential / scan_target / scan_exclusion
+    object_id: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(20))       # create / view / update / delete / test / use
+
+    actor: Mapped[User | None] = relationship(lazy="selectin")
+    changes: Mapped[list["AuditLogChange"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="AuditLogChange.field",
+    )
+
+
+class AuditLogChange(Base):
+    """Một trường bị đổi trong một dòng nhật ký: giá trị trước và sau. Tạo ghi trống → X, xóa
+    ghi X → trống. Trường bí mật chỉ ghi field = "secret" với hai giá trị trống: giá trị bí mật
+    không bao giờ nằm ở đây."""
+
+    __tablename__ = "audit_log_change"
+
+    audit_log_id: Mapped[int] = mapped_column(ForeignKey("audit_log.id"), primary_key=True)
+    field: Mapped[str] = mapped_column(String(50), primary_key=True)
+    old_value: Mapped[str | None] = mapped_column(String(255))
+    new_value: Mapped[str | None] = mapped_column(String(255))
+
+
+class ScanCredentialTest(Base):
+    """Kết quả một lần thử kết nối bằng một bộ thông tin xác thực: 1:1 với dòng audit_log có
+    action = test."""
+
+    __tablename__ = "scan_credential_test"
+
+    audit_log_id: Mapped[int] = mapped_column(ForeignKey("audit_log.id"), primary_key=True)
+    host: Mapped[str] = mapped_column(String(255))  # máy mẫu đã thử
+    succeeded: Mapped[bool] = mapped_column(Boolean)
+    message: Mapped[str | None] = mapped_column(String(500))
+
+
+# ----- 3. Mục tiêu, loại trừ, lịch (NV-1.1.2) -----
+
+class ScanTarget(Base):
+    """Mục tiêu quét: một nhóm địa chỉ kèm các bộ thông tin xác thực sẽ thử và lịch chạy. Giao
+    thức không lưu: suy ra từ loại của các bộ đã gắn."""
+
+    __tablename__ = "scan_target"
+    __table_args__ = {"sqlite_autoincrement": True}  # audit_log.object_id trỏ về đây
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(150), unique=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # tắt = không chạy theo lịch
+
+
+class ScanTargetAddress(Base):
+    """Một địa chỉ của mục tiêu: một CIDR, một dải a-b, một IP hoặc một tên máy. Kiểu địa chỉ
+    nhận ra từ chính chuỗi, không lưu."""
+
+    __tablename__ = "scan_target_address"
+
+    target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"), primary_key=True)
+    address: Mapped[str] = mapped_column(String(255), primary_key=True)
+
+
+class ScanTargetCredential(Base):
+    """Bảng trung gian n-n giữa mục tiêu và bộ thông tin xác thực; position là thứ tự thử.
+    Còn dòng ở đây trỏ tới một bộ thì bộ đó không xóa được."""
+
+    __tablename__ = "scan_target_credential"
+    __table_args__ = (
+        UniqueConstraint("target_id", "credential_id"),
+        UniqueConstraint("target_id", "position"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"))
+    credential_id: Mapped[int] = mapped_column(ForeignKey("scan_credential.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class ScanExclusion(Base):
+    """Địa chỉ không được quét, áp cho mọi mục tiêu."""
+
+    __tablename__ = "scan_exclusion"
+    __table_args__ = {"sqlite_autoincrement": True}  # audit_log.object_id trỏ về đây
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    address: Mapped[str] = mapped_column(String(100), unique=True)
+    note: Mapped[str | None] = mapped_column(String(255))
+
+
+# Một mục tiêu có nhiều nhất một kiểu lịch (API bảo đảm). Không có dòng ở bảng lịch nào thì chỉ
+# chạy khi có người bấm "Quét ngay". Lần chạy kế tiếp tính từ bảng lịch, không lưu.
+
+class ScanScheduleOnce(Base):
+    """Lịch chạy một lần."""
+
+    __tablename__ = "scan_schedule_once"
+
+    target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"), primary_key=True)
+    run_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ScanScheduleInterval(Base):
+    """Lịch lặp theo chu kỳ, tính từ starts_at."""
+
+    __tablename__ = "scan_schedule_interval"
+
+    target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"), primary_key=True)
+    starts_at: Mapped[datetime] = mapped_column(DateTime)
+    every_minutes: Mapped[int] = mapped_column(Integer)
+
+
+class ScanScheduleWeekly(Base):
+    """Lịch theo tuần: mỗi dòng là một giờ chạy trong một ngày của tuần."""
+
+    __tablename__ = "scan_schedule_weekly"
+
+    target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"), primary_key=True)
+    weekday: Mapped[int] = mapped_column(Integer, primary_key=True)  # 0 = thứ Hai … 6 = Chủ nhật
+    at_time: Mapped[time] = mapped_column(Time, primary_key=True)
+
+
+# ----- 4. Phiên quét (NV-1.1.3) -----
+
+class ScanRun(Base):
+    """Một phiên quét của một mục tiêu. Phiên đang chạy là phiên chưa có dòng scan_run_end. Số
+    máy thấy được, quét sâu được, lỗi thì đếm từ scan_result, không lưu."""
+
+    __tablename__ = "scan_run"
+    __table_args__ = (
+        # Chống chạy trùng một lần chạy theo lịch
+        UniqueConstraint("target_id", "scheduled_for"),
+        # Phiên do lịch chạy hoặc do một người bấm "Quét ngay": đúng một trong hai
+        CheckConstraint("(scheduled_for IS NULL) <> (requested_by_id IS NULL)",
+                        name="ck_scan_run_one_trigger"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"))
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime)
+    requested_by_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    # Số địa chỉ sẽ dò sau khi trừ danh sách loại trừ; lưu vì danh sách loại trừ có thể đổi sau đó
+    address_count: Mapped[int] = mapped_column(Integer)
+    # Luồng quét cập nhật định kỳ; phiên đang chạy mà giá trị này cũ quá vài phút là phiên đã chết
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ScanRunStop(Base):
+    """Có dòng nghĩa là đã có người bấm Dừng phiên này."""
+
+    __tablename__ = "scan_run_stop"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("scan_run.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ScanRunEnd(Base):
+    """Có dòng nghĩa là phiên đã kết thúc."""
+
+    __tablename__ = "scan_run_end"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("scan_run.id"), primary_key=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime)
+    result: Mapped[str] = mapped_column(String(10))  # done / stopped / failed
+    message: Mapped[str | None] = mapped_column(String(500))
+
+
+# ----- 5. Thiết bị phát hiện và kết quả -----
+
+class ScanDevice(Base):
+    """Một thiết bị do quét mạng phát hiện. Là dòng của NGUỒN, giống agent: tồn tại qua các
+    phiên. mac_address dùng để nhận ra cùng một thiết bị ở phiên sau. IP gần nhất, lần thấy đầu
+    và gần nhất suy ra từ scan_result, không lưu."""
+
+    __tablename__ = "scan_device"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mac_address: Mapped[str | None] = mapped_column(String(50), unique=True)  # nhiều dòng trống được
+    hostname: Mapped[str | None] = mapped_column(String(255))
+    # windows / linux / macos / network / printer / ups / unknown
+    device_type: Mapped[str] = mapped_column(String(20))
+
+
+# Mỗi thiết bị có đúng một trong hai dòng scan_device_link / scan_device_pending (code bảo đảm).
+
+class ScanDeviceLink(Base):
+    """Thiết bị đã gắn với một tài sản. Mỗi tài sản gắn nhiều nhất một thiết bị quét."""
+
+    __tablename__ = "scan_device_link"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"), unique=True)
+    matched_by: Mapped[str] = mapped_column(String(20))
+
+
+class ScanDevicePending(Base):
+    """Thiết bị đang chờ người xác nhận, kèm lý do chưa tự gắn được."""
+
+    __tablename__ = "scan_device_pending"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    reason: Mapped[str] = mapped_column(String(500))
+
+
+class ScanResult(Base):
+    """Bảng trung gian n-n giữa phiên quét và thiết bị: phiên này thấy thiết bị này ở địa chỉ
+    nào, kết quả ra sao. Không trỏ tới scan_credential: tên bộ đã thử nằm trong message."""
+
+    __tablename__ = "scan_result"
+    __table_args__ = (
+        UniqueConstraint("run_id", "device_id"),
+        UniqueConstraint("run_id", "ip_address"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("scan_run.id"))
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), index=True)
+    ip_address: Mapped[str] = mapped_column(String(45))
+    outcome: Mapped[str] = mapped_column(String(10))            # deep / shallow / error
+    protocol: Mapped[str | None] = mapped_column(String(10))    # giao thức đã quét sâu được
+    scanned_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ScanResultMessage(Base):
+    """Vì sao một máy chưa quét sâu được hoặc bị lỗi. Chỉ có dòng trong hai trường hợp đó."""
+
+    __tablename__ = "scan_result_message"
+
+    result_id: Mapped[int] = mapped_column(ForeignKey("scan_result.id"), primary_key=True)
+    message: Mapped[str] = mapped_column(String(500))
+
+
+# ----- 6. Dữ liệu quét sâu -----
+# Cùng nội dung và độ dài với báo cáo của agent (AgentReportIn / DiskIn / NicIn / SoftwareIn trong
+# schemas.py), nhưng tách thành bảng thay vì JSON. Máy không báo được giá trị nào thì cột đó trống.
+
+class ScanDeviceIdentity(Base):
+    """Định danh máy tự báo. manufacturer / model là chuỗi máy báo, không trỏ sang bảng
+    manufacturer / asset_model."""
+
+    __tablename__ = "scan_device_identity"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    serial_number: Mapped[str | None] = mapped_column(String(100))
+    bios_uuid: Mapped[str | None] = mapped_column(String(100))
+    manufacturer: Mapped[str | None] = mapped_column(String(100))
+    model: Mapped[str | None] = mapped_column(String(100))
+    bios_version: Mapped[str | None] = mapped_column(String(100))
+
+
+class ScanDeviceOs(Base):
+    __tablename__ = "scan_device_os"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    os_name: Mapped[str | None] = mapped_column(String(150))
+    os_version: Mapped[str | None] = mapped_column(String(100))
+    kernel: Mapped[str | None] = mapped_column(String(100))
+
+
+class ScanDeviceCompute(Base):
+    __tablename__ = "scan_device_compute"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+    cpu_model: Mapped[str | None] = mapped_column(String(200))
+    cpu_cores: Mapped[int | None] = mapped_column(Integer)
+    cpu_threads: Mapped[int | None] = mapped_column(Integer)
+    memory_mb: Mapped[int | None] = mapped_column(Integer)
+
+
+class ScanDeviceDisk(Base):
+    __tablename__ = "scan_device_disk"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), index=True)
+    name: Mapped[str | None] = mapped_column(String(100))
+    model: Mapped[str | None] = mapped_column(String(200))
+    serial: Mapped[str | None] = mapped_column(String(100))
+    size_gb: Mapped[float | None] = mapped_column(Float)
+    kind: Mapped[str | None] = mapped_column(String(20))  # ssd / hdd / ...
+
+
+class ScanDeviceNic(Base):
+    __tablename__ = "scan_device_nic"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), index=True)
+    name: Mapped[str | None] = mapped_column(String(100))
+    mac: Mapped[str | None] = mapped_column(String(50))
+
+
+class ScanDeviceNicAddress(Base):
+    """Một địa chỉ IPv4 của một card mạng."""
+
+    __tablename__ = "scan_device_nic_address"
+
+    nic_id: Mapped[int] = mapped_column(ForeignKey("scan_device_nic.id"), primary_key=True)
+    ipv4: Mapped[str] = mapped_column(String(50), primary_key=True)
+
+
+class ScanDeviceSoftware(Base):
+    """Phần mềm trên một thiết bị theo lần quét sâu gần nhất. Không đặt unique, cùng lý do với
+    asset_software."""
+
+    __tablename__ = "scan_device_software"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), index=True)
     name: Mapped[str] = mapped_column(String(255))
     version: Mapped[str] = mapped_column(String(100), default="")  # "" = không rõ phiên bản
