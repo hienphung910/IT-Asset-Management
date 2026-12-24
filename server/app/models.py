@@ -656,6 +656,8 @@ class ScanRunStop(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
     requested_at: Mapped[datetime] = mapped_column(DateTime)
 
+    user: Mapped[User] = relationship()
+
 
 class ScanRunEnd(Base):
     """Có dòng nghĩa là phiên đã kết thúc."""
