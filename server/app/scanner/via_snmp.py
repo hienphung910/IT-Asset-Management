@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import threading
 from typing import Any
 
 from pysnmp.hlapi.v3arch.asyncio import (
@@ -270,6 +271,12 @@ def _plain(value: Any) -> Any:
         return None
 
 
+# Dựng `SnmpEngine` là việc nặng CPU (pysnmp biên dịch lại các tệp MIB mỗi lần). Nhiều luồng dựng cùng
+# lúc thì giành nhau GIL và chậm hơn cả dựng lần lượt (đo: 12 luồng mất 6,8 giây, lần lượt 3,6 giây),
+# nên chỉ cho một luồng dựng tại một thời điểm. Khóa không giữ trong lúc chờ mạng.
+_ENGINE_LOCK = threading.Lock()
+
+
 class _Session:
     """Một `SnmpEngine` dùng trong đúng một `asyncio.run`."""
 
@@ -281,7 +288,8 @@ class _Session:
         self.auth: Any = None
 
     async def __aenter__(self) -> "_Session":
-        self.engine = SnmpEngine()
+        with _ENGINE_LOCK:
+            self.engine = SnmpEngine()
         self.auth = _auth_data(self.credential)
         try:
             self.target = await UdpTransportTarget.create((self.host, self.port), timeout=self.timeout,
