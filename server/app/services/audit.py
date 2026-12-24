@@ -35,9 +35,12 @@ def client_ip(request: Request) -> str | None:
 
 
 def _text(value) -> str | None:
+    """Giá trị để ghi vào cột old_value / new_value. Dài quá cột thì cắt và kết thúc bằng "…";
+    vì vậy hãy so giá trị cũ và mới (audit.diff) trên chuỗi đầy đủ, trước khi tới đây."""
     if value is None:
         return None
-    return str(value)[:VALUE_MAX]
+    text = str(value)
+    return text if len(text) <= VALUE_MAX else text[:VALUE_MAX - 1] + "…"
 
 
 def secret_changed() -> Change:

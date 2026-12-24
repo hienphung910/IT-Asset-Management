@@ -506,6 +506,32 @@ class ScanTarget(Base):
     name: Mapped[str] = mapped_column(String(150), unique=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # tắt = không chạy theo lịch
 
+    # Các dòng con, đều thuộc về mục tiêu: xóa mục tiêu thì xóa luôn chúng. Phiên quét (scan_run)
+    # cố ý không có quan hệ ở đây: mục tiêu đã có phiên thì không xóa được.
+    # Hai bảng có khóa chính ghép (địa chỉ, lịch theo tuần): thêm bớt từng dòng, đừng gán một
+    # danh sách đối tượng mới cho những dòng đang có, vì SQLAlchemy INSERT trước khi DELETE.
+    addresses: Mapped[list["ScanTargetAddress"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan",
+    )
+    # Các bộ thông tin xác thực theo thứ tự thử. Bảng này có hai unique (target_id, position) và
+    # (target_id, credential_id): đổi thứ tự hay thay danh sách thì xóa hết dòng cũ, flush, rồi
+    # mới thêm dòng mới (services/scan_targets.set_credentials).
+    credential_links: Mapped[list["ScanTargetCredential"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="ScanTargetCredential.position",
+    )
+    # Nhiều nhất một trong ba kiểu lịch có dòng (services/scan_targets.set_schedule bảo đảm).
+    # Hai dòng 1:1 thì sửa tại chỗ; gán None là xóa dòng.
+    schedule_once: Mapped["ScanScheduleOnce | None"] = relationship(
+        lazy="selectin", cascade="all, delete-orphan",
+    )
+    schedule_interval: Mapped["ScanScheduleInterval | None"] = relationship(
+        lazy="selectin", cascade="all, delete-orphan",
+    )
+    schedule_weekly: Mapped[list["ScanScheduleWeekly"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan",
+        order_by="(ScanScheduleWeekly.weekday, ScanScheduleWeekly.at_time)",
+    )
+
 
 class ScanTargetAddress(Base):
     """Một địa chỉ của mục tiêu: một CIDR, một dải a-b, một IP hoặc một tên máy. Kiểu địa chỉ
@@ -531,6 +557,9 @@ class ScanTargetCredential(Base):
     target_id: Mapped[int] = mapped_column(ForeignKey("scan_target.id"))
     credential_id: Mapped[int] = mapped_column(ForeignKey("scan_credential.id"), index=True)
     position: Mapped[int] = mapped_column(Integer)
+
+    # Chỉ để đọc tên và loại của bộ; không cascade về phía scan_credential
+    credential: Mapped["ScanCredential"] = relationship(lazy="joined")
 
 
 class ScanExclusion(Base):
