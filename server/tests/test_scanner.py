@@ -1476,6 +1476,88 @@ class LoopbackWinrmErrorTests(unittest.TestCase):
 
 
 @unittest.skipUnless(LIVE, "ITAM_SCANNER_SKIP_LIVE=1")
+class LoopbackWinrmTests(unittest.TestCase):
+    """Đường đi qua pywinrm với máy chủ WinRM thử nghiệm (`tests/winrm_server.py`): NTLM thật, mã hóa
+    nội dung qua HTTP, HTTPS với chứng chỉ tự ký. Lệnh PowerShell KHÔNG được chạy thật: máy chủ thử
+    trả đầu ra mẫu. Hai đoạn PowerShell vẫn phải thử trên một máy Windows."""
+
+    PASSWORD = "Mat-Khau-Dung-" + SECRET
+
+    def server(self, tls=False):
+        from tests.winrm_server import WinrmTestServer, encoded
+        server = WinrmTestServer("itamscan", self.PASSWORD, [
+            ("Win32_ComputerSystem", encoded(WINDOWS_HARDWARE)), ("Uninstall", encoded(WINDOWS_SOFTWARE)),
+            ("hostname", b"KT-LAPTOP-07\r\n")], tls=tls)
+        self.addCleanup(server.stop)
+        return server
+
+    def options(self, *servers):
+        return ScanOptions(ports=tuple(s.port for s in servers), winrm_ports=tuple(s.port for s in servers),
+                           winrm_tls_ports=tuple(s.port for s in servers if s.tls), ssh_port=free_tcp_port(),
+                           use_ping=False, resolve_names=False, connect_timeout=5)
+
+    def good(self):
+        return Credential("win", "winrm", "itamscan", {"password": self.PASSWORD})
+
+    def bad(self, name="win-sai"):
+        return Credential(name, "winrm", "itamscan", {"password": "sai-" + SECRET})
+
+    def test_deep_scan_over_http_and_https(self):
+        for tls in (False, True):
+            with self.subTest(tls=tls):
+                server = self.server(tls)
+                result = scan_host("127.0.0.1", [self.bad(), self.good()], options=self.options(server))
+                self.assertEqual((result.outcome, result.protocol, result.credential, result.device_type),
+                                 ("deep", "winrm", "win", "windows"))
+                self.assertEqual([(a.credential, a.kind) for a in result.attempts], [("win-sai", "auth"), ("win", None)])
+                report = result.report
+                self.assertEqual((report["hostname"], report["serial_number"], report["os_name"], report["ip_address"]),
+                                 ("KT-LAPTOP-07", "4Q5RMM3", "Microsoft Windows 11 Pro", "127.0.0.1"))
+                self.assertEqual([i["name"] for i in result.software], ["7-Zip 23.01 (x64)", "Google Chrome"])
+                self.assertEqual(server.open_shells, set())   # shell đã được đóng
+                self.assertEqual(server.logins, 2)            # mỗi bộ đúng một lần đăng nhập
+                # máy đích nhận đúng hai script, nguyên vẹn sau khi mã hóa -EncodedCommand
+                self.assertEqual(len(server.scripts), 2)
+                self.assertIn("Get-CimInstance Win32_BIOS", server.scripts[0])
+                self.assertIn("HKEY_USERS", server.scripts[1])
+                self.assertNotIn(SECRET, repr(result))
+
+    def test_software_none_when_registry_script_returns_nothing(self):
+        from tests.winrm_server import WinrmTestServer, encoded
+        server = WinrmTestServer("itamscan", self.PASSWORD, [("Win32_ComputerSystem", encoded(WINDOWS_HARDWARE))])
+        self.addCleanup(server.stop)
+        result = scan_host("127.0.0.1", [self.good()], options=self.options(server))
+        self.assertEqual(result.outcome, "deep")
+        self.assertIsNone(result.software)
+        self.assertEqual(len(result.notes), 1)
+
+    def test_blocked_powershell_is_error_after_login(self):
+        from tests.winrm_server import WinrmTestServer
+        server = WinrmTestServer("itamscan", self.PASSWORD, [])
+        self.addCleanup(server.stop)
+        result = scan_host("127.0.0.1", [self.good()], options=self.options(server))
+        self.assertEqual((result.outcome, result.reason, result.protocol, result.credential),
+                         ("error", "collect", "winrm", "win"))
+        self.assertEqual(server.open_shells, set())
+
+    def test_wrong_password_is_auth_and_not_retried_on_second_port(self):
+        first, second = self.server(), self.server(tls=True)
+        with self.assertRaises(ScanError) as caught:
+            via_winrm.connect("127.0.0.1", self.bad(), ports=(first.port, second.port), tls_ports=(second.port,), timeout=5)
+        self.assertEqual(caught.exception.kind, errors.AUTH)
+        self.assertNotIn(SECRET, str(caught.exception))
+        self.assertEqual((first.logins, second.logins), (1, 0))  # không thử lại cùng tài khoản ở cổng 5986
+
+    def test_test_credential(self):
+        server = self.server()
+        tested = test_credential("127.0.0.1", self.good(), options=self.options(server))
+        self.assertTrue(tested.ok)
+        self.assertIn("KT-LAPTOP-07", tested.message)
+        tested = test_credential("127.0.0.1", self.bad(), options=self.options(server))
+        self.assertEqual((tested.ok, tested.kind), (False, "auth"))
+
+
+@unittest.skipUnless(LIVE, "ITAM_SCANNER_SKIP_LIVE=1")
 class LoopbackSessionTests(unittest.TestCase):
     def test_full_session_on_loopback(self):
         from tests import snmp_samples
