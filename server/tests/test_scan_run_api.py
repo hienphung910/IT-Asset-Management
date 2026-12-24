@@ -9,9 +9,11 @@ tin. Mục tiêu trong các test này chỉ là địa chỉ 127.x.y.z ngẫu nh
 tới dịch vụ thật của máy (sshd cổng 22).
 
 Đặt ITAM_TEST_DATABASE_URL để chạy trên MySQL. Khác hai tệp test API kia, tệp này cần database
-TRỐNG: mọi địa chỉ 127.x là cùng một máy thật nên quét sâu luôn ra cùng một MAC, và thiết bị còn
-lại từ lần chạy trước (kèm khóa SSH đã duyệt của máy chủ thử cũ) sẽ làm lệch luồng duyệt khóa.
-Database đã có thiết bị quét hoặc có mục tiêu ngoài 127.0.0.0/8 thì các lớp ở đây tự bỏ qua.
+MỚI cho mỗi lần chạy: mọi địa chỉ 127.x là cùng một máy thật nên quét sâu luôn ra cùng một MAC, và
+thiết bị còn lại từ lần chạy trước (kèm khóa SSH đã duyệt của máy chủ thử cũ) sẽ làm lệch luồng
+duyệt khóa. Vì vậy lớp SshScanApiTests tự bỏ qua khi database đã có thiết bị từng quét sâu hoặc
+đã có khóa máy chủ SSH; mọi lớp đều tự bỏ qua khi database có mục tiêu ngoài 127.0.0.0/8 (đừng
+trỏ tệp này vào database mà hai tệp test API kia đã dùng).
 Đặt ITAM_SCANNER_SKIP_LIVE=1 để bỏ cả tệp (không mở socket nào).
 """
 import base64
@@ -52,6 +54,7 @@ class ApiTestCase(unittest.TestCase):
     scheduler = False
     roles = ("infra", "auditor")
     ssh: SshTestServer | None = None
+    needs_no_deep_devices = False  # lớp có quét sâu và duyệt khóa SSH đặt True
 
     @classmethod
     def setUpClass(cls):
@@ -79,13 +82,18 @@ class ApiTestCase(unittest.TestCase):
 
     @classmethod
     def check_database_is_safe(cls):
-        """Database dùng lại (MySQL) phải chưa có thiết bị quét, và không có mục tiêu nào ngoài
-        127.0.0.0/8: lớp có bật bộ lập lịch sẽ chạy mọi mục tiêu tới giờ của database đó."""
+        """Database dùng lại (MySQL) không được có mục tiêu nào ngoài 127.0.0.0/8: lớp có bật bộ
+        lập lịch sẽ chạy mọi mục tiêu tới giờ của database đó. Lớp có quét sâu còn cần database
+        chưa có thiết bị nào từng quét sâu (có MAC) và chưa có khóa máy chủ SSH nào."""
         with cls.engine.connect() as conn:
             outside = conn.execute(text("SELECT COUNT(*) FROM scan_target_address WHERE address NOT LIKE '127.%'")).scalar()
-            devices = conn.execute(text("SELECT COUNT(*) FROM scan_device")).scalar()
-        if outside or devices:
-            raise unittest.SkipTest("test_scan_run_api cần một database trống (xem đầu tệp).")
+            deep = conn.execute(text(
+                "SELECT (SELECT COUNT(*) FROM scan_device WHERE mac_address IS NOT NULL)"
+                " + (SELECT COUNT(*) FROM scan_device_ssh_key) + (SELECT COUNT(*) FROM scan_device_ssh_key_seen)")).scalar()
+        if outside:
+            raise unittest.SkipTest("database có mục tiêu ngoài 127.0.0.0/8 (xem đầu tệp).")
+        if cls.needs_no_deep_devices and deep:
+            raise unittest.SkipTest("lớp này cần database mới, chưa có thiết bị quét sâu nào (xem đầu tệp).")
 
     @classmethod
     def tearDownClass(cls):
@@ -173,6 +181,7 @@ class SshScanApiTests(ApiTestCase):
     """Phiên bấm tay tới một máy chủ SSH thử: khóa máy chủ phải được duyệt trước khi bí mật được gửi."""
 
     roles = ("infra", "auditor", "manager", "helpdesk", "enduser")
+    needs_no_deep_devices = True
 
     @classmethod
     def setUpClass(cls):
@@ -417,7 +426,7 @@ class SshScanApiTests(ApiTestCase):
                  ("POST", "/api/scan-devices/1/ssh-key", {"fingerprint": "ssh-rsa SHA256:x"}),
                  ("POST", f"/api/scan-credentials/{cred['id']}/test", {"host": "127.0.0.1"})]
         reads = [("GET", "/api/scan-runs", None), ("GET", f"/api/scan-runs/{run['id']}", None)]
-        runs_before = self.count("scan_run")
+        runs_before, stops_before = self.count("scan_run"), self.count("scan_run_stop")
 
         # Kiểm toán: đọc được phiên và kết quả, mọi thao tác ghi đều 403
         for method, path, body in reads:
@@ -433,7 +442,7 @@ class SshScanApiTests(ApiTestCase):
         for method, path, body in reads + calls:
             self.assertEqual(Client(self.server).call(method, path, body)[0], 401, path)
         self.assertEqual(self.count("scan_run"), runs_before)
-        self.assertEqual(self.count("scan_run_stop"), 0)
+        self.assertEqual(self.count("scan_run_stop"), stops_before)
         self.assertEqual(self.audit_tests(cred["id"]), [])
 
         # Quản trị hệ thống làm được mọi việc; phiên đã kết thúc thì không dừng được nữa
