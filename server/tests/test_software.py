@@ -10,6 +10,7 @@ Không test nào gửi gói tin ra ngoài 127.0.0.1.
 Tên phần mềm, serial đều ngẫu nhiên và mọi phép đếm đều lọc theo tên của chính test đó, nên chạy
 lại trên cùng một database (MySQL qua ITAM_TEST_DATABASE_URL) vẫn được.
 """
+import os
 from urllib.parse import quote
 
 from sqlalchemy import select
@@ -369,6 +370,19 @@ class PolicyTests(SoftwareTestCase):
         self.ban(bad)
         page = self.ok(self.admin.call("GET", "/api/software-violations?q=" + quote(bad)))
         self.assertEqual([item["holder"] for item in page["items"]], ["Trần Thị Giữ Máy"])
+
+    def test_violation_list_and_asset_page_always_agree(self):
+        """Tên chỉ khác tên bị cấm ở dấu: MySQL (collation bỏ qua dấu) coi là vi phạm, SQLite thì
+        không. Ở database nào thì danh sách máy vi phạm và trang tài sản cũng phải nói giống nhau."""
+        mark = rand()
+        installed = f"Bộ gõ {mark}"
+        _, asset, _ = self.machine(app(name=installed))
+        self.ban(f"Bo go {mark}")
+        listed = [name for _, name, _ in self.violations(mark)]
+        inv = self.ok(self.admin.call("GET", f"/api/assets/{asset['id']}/inventory"))
+        self.assertEqual(inv["banned_software"], listed)
+        on_mysql = os.environ.get("ITAM_TEST_DATABASE_URL", "").startswith("mysql")
+        self.assertEqual(listed, [installed] if on_mysql else [])
 
     def test_pending_machines_are_not_violations(self):
         """Máy chờ xác nhận chưa là tài sản nào: phần mềm của nó không nằm trong asset_software."""

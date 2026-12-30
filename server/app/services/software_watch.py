@@ -15,6 +15,12 @@ Vì sao có ba điều kiện của lịch sử:
 
 Tên phần mềm so không phân biệt hoa thường (casefold ở Python, lower() ở SQL) và phân loại áp
 cho mọi phiên bản. Tên là tên máy báo về: chưa có danh mục chuẩn hóa (NV-3.1.1).
+
+Hai phép so đó không trùng nhau hoàn toàn. Trên MySQL (collation mặc định utf8mb4_0900_ai_ci)
+phép so trong SQL còn bỏ qua dấu: cấm "Bo go" thì máy cài "Bộ gõ" cũng nằm trong danh sách máy vi
+phạm. Phép so ở Python (chỉ dùng lúc sinh thông báo, khi các dòng mới chưa được ghi xuống
+database) thì có phân biệt dấu, nên trường hợp đó không có thông báo. Danh sách máy vi phạm và
+`banned_on` đều hỏi database, nên hai chỗ đó luôn khớp nhau; thông báo chỉ là tín hiệu đi kèm.
 """
 from datetime import datetime
 
@@ -22,8 +28,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    NOTIFY_BANNED_FOUND, POLICY_BANNED, SOFTWARE_INSTALL, SOFTWARE_REMOVE, Asset, AssetSoftwareChange,
-    SoftwarePolicy,
+    NOTIFY_BANNED_FOUND, POLICY_BANNED, SOFTWARE_INSTALL, SOFTWARE_REMOVE, Asset, AssetSoftware,
+    AssetSoftwareChange, SoftwarePolicy,
 )
 from . import notifications
 
@@ -34,6 +40,14 @@ def banned_keys(db: Session) -> set[str]:
     """Tên (đã casefold) của mọi phần mềm đang bị cấm."""
     return {name.casefold() for name in db.scalars(
         select(SoftwarePolicy.name).where(SoftwarePolicy.policy == POLICY_BANNED))}
+
+
+def banned_on(db: Session, asset: Asset) -> list[str]:
+    """Tên các phần mềm bị cấm đang cài trên một tài sản (đúng như máy báo), theo thứ tự chữ cái.
+    Cùng phép so với danh sách máy vi phạm của routes/software.py."""
+    banned = select(func.lower(SoftwarePolicy.name)).where(SoftwarePolicy.policy == POLICY_BANNED)
+    return sorted(set(db.scalars(select(AssetSoftware.name).where(
+        AssetSoftware.asset_id == asset.id, func.lower(AssetSoftware.name).in_(banned)))))
 
 
 def find_policy(db: Session, name: str) -> SoftwarePolicy | None:

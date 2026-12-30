@@ -136,7 +136,7 @@ def set_policy(data: SoftwarePolicyIn, request: Request, db: Session = Depends(g
         try:
             db.flush()
         except IntegrityError:
-            # Unique của database chặt hơn phép so ở trên: MySQL coi hai tên chỉ khác dấu là trùng
+            # Phòng khi unique của database coi là trùng một tên mà phép so lower() ở trên coi là khác
             db.rollback()
             raise HTTPException(409, {"message": "Tên này trùng với một phần mềm đã phân loại.", "field": "name"})
         audit.add_log(db, **log, object_id=row.id, action=AUDIT_CREATE,

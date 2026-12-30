@@ -3538,8 +3538,10 @@ async function start() {
   }
   refreshPendingCount();
   M.refresh();
-  setInterval(() => { if (!document.hidden) refreshNotifications(); }, NOTIFY_POLL_MS);
 }
+// Nhịp hỏi lại thông báo chạy suốt đời trang, kể cả khi trang mở ra ở màn đăng nhập (start() dừng sớm
+// vì 401): refreshNotifications tự bỏ qua khi chưa có tài khoản đăng nhập.
+setInterval(() => { if (!document.hidden) refreshNotifications(); }, NOTIFY_POLL_MS);
 
 document.addEventListener("click", e => {
   // Nút chọn giao diện nằm trong trang Cài đặt (vẽ lại mỗi lần mở) nên bắt sự kiện ở document
