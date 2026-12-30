@@ -334,8 +334,9 @@
   .pick-row[aria-selected="true"] { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--ink); }
   .pick-row[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
   .pick-row[aria-disabled="true"]:hover { background: none; }
+  .pick-main { min-width: 0; overflow-wrap: anywhere; }
   .pick-main .cell-name { min-width: 0; }
-  .pick-side { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+  .pick-side { display: flex; flex-direction: column; align-items: flex-end; text-align: right; max-width: 260px; overflow-wrap: anywhere; }
   .pick-status { font-size: 13px; }
   @media (max-width: 560px) {
     .pick-row { grid-template-columns: auto minmax(0, 1fr); }
@@ -410,6 +411,24 @@
   .host-key { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
   /* Dấu vân tay hiện đủ, không cắt: người duyệt phải so từng ký tự với máy thật */
   .fingerprint { word-break: break-all; user-select: all; font-size: 12.5px; }
+  td.run-host .run-asset { margin-top: 4px; }
+  /* ===================== Thiết bị quét ===================== */
+  /* Hai bảng phải vừa vùng nội dung của màn 1280 px (970 px), như hai bảng phiên quét */
+  form.device-search { padding: 12px 16px; }
+  form.device-search .search { min-width: 0; }
+  table.devices th, table.devices td { padding-left: 12px; padding-right: 12px; }
+  table.devices th:first-child, table.devices td:first-child { padding-left: 16px; }
+  table.devices th:last-child, table.devices td:last-child { padding-right: 16px; }
+  table.devices td { vertical-align: top; }
+  table.devices td.reason { min-width: 200px; max-width: 320px; }
+  table.devices .row-actions { flex-direction: column; align-items: stretch; }
+  td.device-host { min-width: 110px; max-width: 200px; overflow-wrap: anywhere; }
+  td.device-host .cell-name { white-space: normal; }
+  td.device-asset { min-width: 110px; max-width: 220px; overflow-wrap: anywhere; }
+  h1.device-title { overflow-wrap: anywhere; }
+  dl.device-info { grid-template-columns: 160px minmax(0, 1fr); margin-top: 12px; }
+  .device-reason { margin-top: 6px; font-weight: 400; color: var(--muted); line-height: 1.5; }
+  p.device-empty { margin: 0; padding: 14px 16px; }
   #cred-test > .field-hint { display: block; margin: 8px 0 14px; max-width: 900px; }
   .test-result { margin-top: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
   .test-result:empty { display: none; }

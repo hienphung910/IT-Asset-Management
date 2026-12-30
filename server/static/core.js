@@ -168,6 +168,7 @@
     ] },
     { group: "Phát hiện & kiểm kê sâu", items: [
       { path: "agents", label: "Agent & máy chờ", icon: "radar", roles: STAFF, real: true, perm: "asset.view_all" },
+      { path: "discovery/devices", label: "Thiết bị quét", icon: "monitor", roles: STAFF, real: true, perm: "asset.view_all" },
       { path: "discovery/targets", label: "Mục tiêu & lịch quét", icon: "target", roles: ["admin", "infra", "audit"], real: true, perm: "scan.view" },
       { path: "discovery/runs", label: "Phiên quét", icon: "activity", roles: ["admin", "infra", "audit"], real: true, perm: "scan.view" },
       { path: "discovery/credentials", label: "Thông tin xác thực", icon: "key", roles: ["admin", "infra"], real: true, perm: "scan.credential.manage" },

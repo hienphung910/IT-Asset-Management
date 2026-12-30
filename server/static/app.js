@@ -1493,7 +1493,16 @@ sudo python3 itam_agent.py run</pre>`;
         return;
       }
       if (act === "link") {
-        linkDialog(g, agents, reload);
+        // Server chỉ cho mỗi tài sản một agent (Agent.asset_id unique); agent bị thu hồi thì đã nhả tài sản
+        linkDialog({
+          name,
+          about: [[g.manufacturer, g.model].filter(Boolean).join(" "), g.os_name,
+            g.serial_number ? `S/N ${g.serial_number}` : ""].filter(Boolean).join(" · "),
+          taken: new Map(agents.filter(x => x.asset && x.id !== g.id)
+            .map(x => [x.asset.id, `Đã gắn với máy ${x.hostname || `agent số ${x.id}`}`])),
+          url: `/agents/${id}/link`,
+          done: reload,
+        });
         return;
       }
       if (act === "unlink") {
@@ -1525,25 +1534,22 @@ sudo python3 itam_agent.py run</pre>`;
   }));
 }
 
-// Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn").
-// Mở ra là thấy các tài sản mới nhất; gõ vào ô tìm thì hỏi lại server (tìm theo mã, tên, serial,
-// người giữ, giống trang Tài sản). Tài sản đã gắn với agent khác vẫn hiện nhưng không chọn được,
-// để người dùng hiểu vì sao không thấy nó trong số chọn được. Gắn xong thì gọi done() để vẽ lại trang.
+// Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn"), dùng chung cho
+// trang Agent và trang Thiết bị quét. Mở ra là thấy các tài sản mới nhất; gõ vào ô tìm thì hỏi lại
+// server (tìm theo mã, tên, serial, người giữ, giống trang Tài sản). Tài sản đã gắn với một máy khác
+// cùng loại nguồn vẫn hiện nhưng không chọn được, để người dùng hiểu vì sao không thấy nó trong số
+// chọn được. Gắn xong thì gọi done() để vẽ lại trang.
+//   name, about: tên máy và dòng mô tả hiện ở đầu hộp;  noun: "máy" (agent) hoặc "thiết bị" (quét mạng)
+//   taken: Map id tài sản → câu hiện ở dòng không chọn được;  url: route gắn, nhận { asset_tag }
 const PICK_SIZE = 30;
-function linkDialog(g, agents, done) {
-  const name = g.hostname || `agent số ${g.id}`;
-  // Server chỉ cho mỗi tài sản một agent (Agent.asset_id unique); agent bị thu hồi thì đã nhả tài sản
-  const taken = new Map(agents.filter(x => x.asset && x.id !== g.id)
-    .map(x => [x.asset.id, x.hostname || `agent số ${x.id}`]));
-  const about = [[g.manufacturer, g.model].filter(Boolean).join(" "), g.os_name,
-    g.serial_number ? `S/N ${g.serial_number}` : ""].filter(Boolean).join(" · ");
+function linkDialog({ name, about, taken, url, done, noun = "máy" }) {
 
   const dlg = document.createElement("dialog");
   dlg.className = "pick-dialog";
   dlg.setAttribute("aria-labelledby", "pick-title");
   dlg.innerHTML = `
     <form novalidate>
-      <div class="modal-head"><h3 id="pick-title">Gắn máy vào tài sản có sẵn</h3></div>
+      <div class="modal-head"><h3 id="pick-title">Gắn ${noun} vào tài sản có sẵn</h3></div>
       <div class="modal-body">
         <div>
           <div class="cell-name mono">${esc(name)}</div>
@@ -1613,7 +1619,7 @@ function linkDialog(g, agents, done) {
               ${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ""}
             </div>
             <div class="pick-side">
-              ${by ? `<div class="cell-sub">Đã gắn với máy ${esc(by)}</div>`
+              ${by ? `<div class="cell-sub">${esc(by)}</div>`
                    : `${led(a.status)}<div class="cell-sub">${esc(holderText(a))}</div>`}
             </div>
           </div>`;
@@ -1669,9 +1675,9 @@ function linkDialog(g, agents, done) {
     if (!selected || stale || submit.disabled) return;
     submit.disabled = true;
     try {
-      const res = await api(`/agents/${g.id}/link`, { method: "POST", body: { asset_tag: selected.asset_tag } });
+      const res = await api(url, { method: "POST", body: { asset_tag: selected.asset_tag } });
       dlg.close();
-      toast(`Đã gắn máy ${name} vào tài sản ${res.asset.asset_tag}`);
+      toast(`Đã gắn ${noun} ${name} vào tài sản ${res.asset.asset_tag}`);
       done();
     } catch (err) {
       if (err.authRequired) { dlg.close(); return; }
@@ -2733,6 +2739,328 @@ async function viewScanRun(id) {
   if (await load()) keepFresh(load);
 }
 
+// ===================== Thiết bị quét (NV-1.1.3 đợt 2, NV-1.3.1) =====================
+// Thiết bị do quét mạng phát hiện: máy chờ xác nhận và máy đã gắn với tài sản. Hai màn này mở cho
+// mọi tài khoản có asset.view_all (như trang Agent); liên kết sang trang phiên quét chỉ vẽ cho người
+// có scan.view. Mọi chuỗi ở đây (tên máy, hãng, phần mềm…) do máy bị quét tự báo: luôn đi qua esc().
+const DEVICE_PAGE_SIZE = 50;
+const DEVICE_SOFTWARE_PAGE = 50;
+const deviceView = { q: "", pending: 0, linked: 0 };  // ô tìm và vị trí trang của hai bảng, giữ khi quay lại màn
+let deviceRequest = 0;
+const scanDeviceName = d => d.hostname || d.ip_address || `số ${d.id}`;
+const scanAddressCell = d => `
+  <span class="mono">${d.ip_address ? esc(d.ip_address) : "Chưa rõ"}</span>
+  <div class="cell-sub mono">${d.mac_address ? esc(d.mac_address) : "Chưa rõ MAC"}</div>`;
+const scanRunLink = id => can("scan.view") ? `<a class="mono" href="#/discovery/runs/${id}">phiên #${id}</a>` : "";
+// Mức quét và thời điểm của lần thấy gần nhất
+const scanSeenCell = d => d.last_seen ? `
+  ${runLed(RUN_OUTCOMES, d.outcome)}
+  <div class="cell-sub">${runMoment(d.last_seen)}${d.last_run_id && can("scan.view") ? ` · ${scanRunLink(d.last_run_id)}` : ""}</div>`
+  : `<span class="muted">Chưa rõ</span>`;
+// Tạo tài sản cần dữ liệu quét sâu hoặc ít nhất một địa chỉ MAC (server từ chối trường hợp còn lại)
+const scanDeviceCreatable = d => d.has_deep_data || !!d.mac_address;
+
+// Ba thao tác trên một thiết bị, dùng chung cho trang danh sách và trang chi tiết. done() vẽ lại trang.
+async function scanDeviceAction(act, d, done) {
+  const name = scanDeviceName(d);
+  try {
+    if (act === "create") {
+      const what = d.has_deep_data
+        ? "Serial, hãng và model lấy theo dữ liệu quét sâu của máy"
+        : "Máy này chưa quét sâu được nên tài sản mới chỉ có tên, hồ sơ kỹ thuật sẽ có từ lần quét sâu đầu tiên";
+      if (!confirm(`Tạo một tài sản mới từ thiết bị ${name}? ${what}; sau đó sửa lại được như mọi tài sản.`)) return;
+      const res = await api(`/scan-devices/${d.id}/asset`, { method: "POST" });
+      toast(`Đã tạo tài sản ${res.asset.asset_tag} từ thiết bị ${name}`);
+      location.hash = `#/assets/${res.asset.id}`;
+      return;
+    }
+    if (act === "link") {
+      // Mỗi tài sản gắn nhiều nhất một thiết bị quét; tài sản đang gắn agent thì vẫn chọn được
+      const links = await api("/scan-devices/links");
+      linkDialog({
+        noun: "thiết bị", name,
+        about: [d.device_type !== "unknown" ? SCAN_DEVICE_TYPES[d.device_type] || d.device_type : "", d.hostname ? d.ip_address : "",
+          d.mac_address ? `MAC ${d.mac_address}` : ""].filter(Boolean).join(" · "),
+        taken: new Map(links.filter(x => x.device_id !== d.id)
+          .map(x => [x.asset_id, `Đã gắn với thiết bị quét ${x.device_name}`])),
+        url: `/scan-devices/${d.id}/link`,
+        done,
+      });
+      return;
+    }
+    if (act === "unlink") {
+      if (!confirm(`Bỏ gắn thiết bị ${name} khỏi tài sản ${d.asset.asset_tag}? Thiết bị quay về danh sách chờ xác nhận và không tự gắn lại. `
+        + "Hồ sơ kỹ thuật do quét mạng ghi cho tài sản này sẽ bị xóa; dữ liệu do agent báo cáo thì giữ nguyên.")) return;
+      await api(`/scan-devices/${d.id}/unlink`, { method: "POST" });
+      toast(`Đã bỏ gắn thiết bị ${name}`);
+    }
+  } catch (err) {
+    showError(err);
+  }
+  done();
+}
+
+async function viewScanDevices() {
+  const box = $app;
+  const canLink = can("agent.link"), canCreate = can("asset.write");
+  let pages = { pending: null, linked: null };
+  box.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Thiết bị quét</h1>
+        <p class="subtitle">Máy do quét mạng phát hiện. Máy khớp đúng một tài sản thì tự gắn; máy còn lại chờ người xác nhận ở đây.</p>
+      </div>
+    </div>
+    <form id="device-filter" class="panel device-search" role="search">
+      <label class="search">${icon("search")}
+        <input name="q" placeholder="Tìm theo tên máy, địa chỉ IP hoặc MAC" value="${esc(deviceView.q)}" aria-label="Tìm thiết bị quét" autocomplete="off">
+      </label>
+    </form>
+    <section class="panel table-panel" id="devices-pending"></section>
+    <section class="panel table-panel" id="devices-linked"></section>`;
+
+  const machine = d => `
+    <a class="cell-name mono" href="#/discovery/devices/${d.id}">${d.hostname ? esc(d.hostname) : `Thiết bị số ${d.id}`}</a>
+    <div class="cell-sub">${esc(SCAN_DEVICE_TYPES[d.device_type] || d.device_type)}</div>`;
+  const btn = (act, d, label, primary) =>
+    `<button class="btn btn-sm ${primary ? "btn-primary" : ""}" data-act="${act}" data-id="${d.id}">${label}</button>`;
+  const foot = (state, page) => {
+    const offset = deviceView[state];
+    const total = Math.max(1, Math.ceil(page.total / DEVICE_PAGE_SIZE));
+    const current = Math.floor(offset / DEVICE_PAGE_SIZE) + 1;
+    return page.total <= DEVICE_PAGE_SIZE ? "" : `
+      <div class="table-foot">
+        <span>Hiển thị ${offset + 1}-${offset + page.items.length} trong ${page.total}</span>
+        <div class="pager">
+          <button class="btn btn-sm" data-turn="${state}:-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+          <span>Trang ${current}/${total}</span>
+          <button class="btn btn-sm" data-turn="${state}:1" ${current >= total ? "disabled" : ""}>Trang sau</button>
+        </div>
+      </div>`;
+  };
+  const count = (state, page) => deviceView.q ? `${page.total} trên ${page.counts[state]}` : page.total;
+
+  const draw = () => {
+    const { pending, linked } = pages;
+    box.querySelector("#devices-pending").innerHTML = `
+      <div class="toolbar"><h2>Chờ xác nhận (${count("pending", pending)})</h2></div>
+      <div class="table-scroll"><table class="devices">
+        <thead><tr><th>Máy</th><th>IP / MAC</th><th class="wrap">Lần thấy gần nhất</th><th>Vì sao chưa gắn</th><th></th></tr></thead>
+        <tbody>
+          ${pending.items.map(d => `
+            <tr>
+              <td class="wrap device-host">${machine(d)}</td>
+              <td>${scanAddressCell(d)}</td>
+              <td>${scanSeenCell(d)}</td>
+              <td class="reason">${esc(d.pending_reason || "")}</td>
+              <td><div class="row-actions">
+                ${canCreate && scanDeviceCreatable(d) ? btn("create", d, "Tạo tài sản", true) : ""}
+                ${canLink ? btn("link", d, "Gắn vào tài sản có sẵn") : ""}
+              </div></td>
+            </tr>`).join("") || emptyRow(5, deviceView.q ? "Không có máy chờ xác nhận nào khớp ô tìm."
+              : "Không có máy nào đang chờ. Máy quét thấy mà chưa khớp được với tài sản nào sẽ hiện ở đây.")}
+        </tbody>
+      </table></div>
+      ${foot("pending", pending)}`;
+    box.querySelector("#devices-linked").innerHTML = `
+      <div class="toolbar"><h2>Đã gắn với tài sản (${count("linked", linked)})</h2></div>
+      <div class="table-scroll"><table class="devices">
+        <thead><tr><th>Máy</th><th>IP / MAC</th><th>Tài sản</th><th>Gắn nhờ</th><th class="wrap">Lần thấy gần nhất</th><th></th></tr></thead>
+        <tbody>
+          ${linked.items.map(d => `
+            <tr>
+              <td class="wrap device-host">${machine(d)}</td>
+              <td>${scanAddressCell(d)}</td>
+              <td class="wrap device-asset"><a class="tape" href="#/assets/${d.asset.id}">${esc(d.asset.asset_tag)}</a>
+                <div class="cell-sub">${esc(d.asset.name)}</div></td>
+              <td class="muted wrap">${esc(MATCHED_BY[d.matched_by] || "")}</td>
+              <td>${scanSeenCell(d)}</td>
+              <td><div class="row-actions">${canLink ? btn("unlink", d, "Bỏ gắn") : ""}</div></td>
+            </tr>`).join("") || emptyRow(6, deviceView.q ? "Không có thiết bị đã gắn nào khớp ô tìm." : "Chưa có thiết bị quét nào gắn với tài sản.")}
+        </tbody>
+      </table></div>
+      ${foot("linked", linked)}`;
+  };
+
+  const refresh = async () => {
+    const mine = ++deviceRequest;
+    const get = state => api(`/scan-devices?state=${state}&limit=${DEVICE_PAGE_SIZE}&offset=${deviceView[state]}&q=${encodeURIComponent(deviceView.q)}`);
+    const [pending, linked] = await Promise.all([get("pending"), get("linked")]);
+    if (mine !== deviceRequest || $app !== box || !box.isConnected) return;
+    for (const [state, page] of [["pending", pending], ["linked", linked]]) {
+      if (!page.items.length && deviceView[state] > 0) {  // trang đang xem không còn dòng nào
+        deviceView[state] = 0;
+        return refresh();
+      }
+    }
+    pages = { pending, linked };
+    draw();
+  };
+  const reload = () => refresh().catch(showError);
+
+  const form = box.querySelector("#device-filter");
+  let timer;
+  const apply = () => {
+    deviceView.q = form.q.value.trim();
+    deviceView.pending = deviceView.linked = 0;
+    reload();
+  };
+  form.onsubmit = e => { e.preventDefault(); clearTimeout(timer); apply(); };
+  form.q.oninput = () => { clearTimeout(timer); timer = setTimeout(apply, 300); };
+  box.onclick = e => {
+    const turn = e.target.closest("[data-turn]"), act = e.target.closest("[data-act]");
+    if (turn) {
+      const [state, step] = turn.dataset.turn.split(":");
+      deviceView[state] = Math.max(0, deviceView[state] + Number(step) * DEVICE_PAGE_SIZE);
+      reload();
+    } else if (act && pages.pending) {
+      const d = [...pages.pending.items, ...pages.linked.items].find(x => x.id === Number(act.dataset.id));
+      if (d) scanDeviceAction(act.dataset.act, d, reload);
+    }
+  };
+  await refresh();
+}
+
+// Chi tiết một thiết bị quét: nó là máy nào, đang gắn với tài sản nào, dữ liệu quét sâu đã lưu,
+// phần mềm (theo trang) và các lần phiên quét thấy nó.
+async function viewScanDevice(id) {
+  const box = $app;
+  const canLink = can("agent.link"), canCreate = can("asset.write");
+  const software = { q: "", offset: 0, request: 0 };
+  let d = null;
+
+  const drawSoftware = async () => {
+    const mine = ++software.request;
+    const page = await api(`/scan-devices/${id}/software?limit=${DEVICE_SOFTWARE_PAGE}&offset=${software.offset}&q=${encodeURIComponent(software.q)}`);
+    const rows = box.querySelector("#device-sw-rows"), foot = box.querySelector("#device-sw-foot");
+    if (mine !== software.request || $app !== box || !rows) return;
+    rows.innerHTML = page.items.map(s =>
+      `<tr><td>${esc(s.name)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")
+      || emptyRow(2, "Không có phần mềm nào khớp ô lọc.");
+    const pagesTotal = Math.max(1, Math.ceil(page.total / DEVICE_SOFTWARE_PAGE));
+    const current = Math.floor(software.offset / DEVICE_SOFTWARE_PAGE) + 1;
+    foot.innerHTML = page.total <= DEVICE_SOFTWARE_PAGE ? "" : `
+      <span>Hiển thị ${software.offset + 1}-${software.offset + page.items.length} trong ${page.total}</span>
+      <div class="pager">
+        <button class="btn btn-sm" data-sw="-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+        <span>Trang ${current}/${pagesTotal}</span>
+        <button class="btn btn-sm" data-sw="1" ${current >= pagesTotal ? "disabled" : ""}>Trang sau</button>
+      </div>`;
+    foot.hidden = page.total <= DEVICE_SOFTWARE_PAGE;
+  };
+
+  const draw = () => {
+    const name = d.hostname || `Thiết bị số ${d.id}`;
+    const hw = {
+      cpu_model: d.cpu_model, cpu_cores: d.cpu_cores, cpu_threads: d.cpu_threads, memory_mb: d.memory_mb,
+      disks: d.disks, nics: d.nics, bios_version: d.bios_version, manufacturer: d.manufacturer, model: d.model,
+      serial_number: d.serial_number,
+    };
+    const state = d.state === "linked"
+      ? `<span class="led s-ready">Đã gắn với tài sản</span> <a class="tape" href="#/assets/${d.asset.id}">${esc(d.asset.asset_tag)}</a>
+         <span>${esc(d.asset.name)}</span>${MATCHED_BY[d.matched_by] ? ` <span class="muted">· ${esc(MATCHED_BY[d.matched_by])}</span>` : ""}`
+      : `<span class="led s-maintenance">Chờ xác nhận</span><div class="device-reason">${esc(d.pending_reason || "")}</div>`;
+    box.innerHTML = `
+      <div class="page-head">
+        <div>
+          <a class="back" href="#/discovery/devices">← Thiết bị quét</a>
+          <h1 class="mono device-title">${esc(name)}</h1>
+          <p class="subtitle">${esc(SCAN_DEVICE_TYPES[d.device_type] || d.device_type)} · do quét mạng phát hiện</p>
+        </div>
+        <div class="row-actions">
+          ${d.state === "pending" && canCreate && scanDeviceCreatable(d) ? `<button class="btn btn-primary" data-act="create">Tạo tài sản</button>` : ""}
+          ${d.state === "pending" && canLink ? `<button class="btn" data-act="link">Gắn vào tài sản có sẵn</button>` : ""}
+          ${d.state === "linked" && canLink ? `<button class="btn" data-act="unlink">Bỏ gắn</button>` : ""}
+        </div>
+      </div>
+      <section class="panel">
+        <h2>Thiết bị</h2>
+        <dl class="info device-info">
+          <dt>Tài sản</dt><dd>${state}</dd>
+          <dt>Địa chỉ IP gần nhất</dt><dd class="mono">${d.ip_address ? esc(d.ip_address) : "Chưa rõ"}</dd>
+          <dt>Địa chỉ MAC</dt><dd class="mono">${d.mac_address ? esc(d.mac_address) : "Chưa rõ"}</dd>
+          <dt>Lần quét gần nhất</dt><dd>${d.last_seen ? `${runLed(RUN_OUTCOMES, d.outcome)}${d.protocol ? ` qua ${esc(SCAN_PROTOCOLS[d.protocol] || d.protocol)}` : ""}
+            <span class="muted">lúc</span> <span class="mono">${esc(fmtServerSecond(d.last_seen))}</span>` : "Chưa rõ"}</dd>
+          <dt>Thấy lần đầu</dt><dd class="mono">${d.first_seen ? esc(fmtServerSecond(d.first_seen)) : "Chưa rõ"}</dd>
+        </dl>
+      </section>
+      <section class="panel panel-gap">
+        <div>
+          <h2>Dữ liệu quét sâu</h2>
+          <p class="note-hint">${!d.has_deep_data
+            ? "Chưa quét sâu được máy này lần nào, nên mới chỉ biết địa chỉ và loại thiết bị. Cấu hình và phần mềm có khi một phiên quét đăng nhập được vào máy."
+            : d.state === "linked"
+              ? "Dữ liệu của lần quét sâu gần nhất. Tài sản đang gắn agent thì hồ sơ kỹ thuật của tài sản lấy theo agent, không lấy theo dữ liệu này."
+              : "Dữ liệu của lần quét sâu gần nhất. Khi thiết bị được gắn hoặc được tạo thành tài sản, dữ liệu này được chép sang hồ sơ kỹ thuật của tài sản."}</p>
+        </div>
+        ${d.has_deep_data ? `
+        ${machineInfo({ hostname: d.hostname, os_name: d.os_name, os_version: d.os_version }, hw)}
+        ${d.bios_uuid || d.kernel ? `<dl class="info">
+          ${d.kernel ? `<dt>Nhân hệ điều hành</dt><dd class="mono">${esc(d.kernel)}</dd>` : ""}
+          ${d.bios_uuid ? `<dt>BIOS UUID</dt><dd class="mono">${esc(d.bios_uuid)}</dd>` : ""}
+        </dl>` : ""}` : ""}
+      </section>
+      <section class="panel table-panel">
+        <div class="toolbar"><h2>Các lần quét thấy máy này (${d.seen_total})</h2></div>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Thời điểm</th><th>Địa chỉ IP</th><th>Mức quét / giao thức</th>${can("scan.view") ? "<th>Phiên quét</th>" : ""}</tr></thead>
+          <tbody>
+            ${d.seen.map(s => `
+              <tr>
+                <td class="mono">${esc(fmtServerSecond(s.scanned_at))}</td>
+                <td class="mono">${esc(s.ip_address)}</td>
+                <td>${runLed(RUN_OUTCOMES, s.outcome)}${s.protocol ? ` <span class="muted">qua ${esc(SCAN_PROTOCOLS[s.protocol] || s.protocol)}</span>` : ""}</td>
+                ${can("scan.view") ? `<td>${scanRunLink(s.run_id)}</td>` : ""}
+              </tr>`).join("")}
+          </tbody>
+        </table></div>
+        ${d.seen_total > d.seen.length ? `<p class="table-foot">Đang hiện ${d.seen.length} lần gần nhất trên ${d.seen_total} lần.</p>` : ""}
+      </section>
+      ${d.has_deep_data ? `
+      <section class="panel table-panel">
+        <div class="toolbar"><h2>Phần mềm đã cài (${d.software_count})</h2>
+          ${d.software_count ? `<label class="search">${icon("search")}
+            <input type="search" id="device-sw-q" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm" autocomplete="off"></label>` : ""}
+        </div>
+        ${d.software_count ? `
+        <div class="table-scroll"><table>
+          <thead><tr><th>Tên</th><th>Phiên bản</th></tr></thead>
+          <tbody id="device-sw-rows"><tr><td colspan="2" class="wrap"><p class="note-hint">Đang tải…</p></td></tr></tbody>
+        </table></div>
+        <div class="table-foot" id="device-sw-foot" hidden></div>`
+        : `<p class="note-hint device-empty">Quét mạng chưa thu được danh sách phần mềm của máy này.</p>`}
+      </section>` : ""}`;
+
+    const q = box.querySelector("#device-sw-q");
+    if (q) {
+      let timer;
+      q.oninput = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { software.q = q.value.trim(); software.offset = 0; drawSoftware().catch(showError); }, 300);
+      };
+    }
+    if (box.querySelector("#device-sw-rows")) drawSoftware().catch(showError);
+  };
+
+  const load = async () => {
+    const data = await api(`/scan-devices/${id}`);
+    if ($app !== box || !box.isConnected) return;
+    d = data;
+    software.q = "";
+    software.offset = 0;
+    draw();
+  };
+  box.onclick = e => {
+    const act = e.target.closest("[data-act]"), sw = e.target.closest("[data-sw]");
+    if (act && d) scanDeviceAction(act.dataset.act, d, () => load().catch(showError));
+    if (sw) {
+      software.offset = Math.max(0, software.offset + Number(sw.dataset.sw) * DEVICE_SOFTWARE_PAGE);
+      drawSoftware().catch(showError);
+    }
+  };
+  await load();
+}
+
 // ===================== Đăng ký màn thật với khung trang =====================
 // Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
 // Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
@@ -2747,6 +3075,8 @@ const routes = [
   ["locations", () => viewSimple(SIMPLE.locations), "asset.view_all", "locations", "Vị trí"],
   ["categories", () => viewSimple(SIMPLE.categories), "asset.view_all", "categories", "Danh mục"],
   ["agents", () => viewAgents(), "asset.view_all", "agents", "Agent"],
+  ["discovery/devices", () => viewScanDevices(), "asset.view_all", "discovery/devices", "Thiết bị quét"],
+  ["discovery/devices/:id", p => viewScanDevice(Number(p.id)), "asset.view_all", "discovery/devices", "Thiết bị quét"],
   ["discovery/targets", () => viewScanTargets(), "scan.view", "discovery/targets", "Mục tiêu và lịch quét"],
   ["discovery/targets/new", () => viewScanTargetForm(null), "scan.manage", "discovery/targets", "Thêm mục tiêu quét"],
   ["discovery/targets/:id", p => viewScanTargetForm(Number(p.id)), "scan.manage", "discovery/targets", "Sửa mục tiêu quét"],
