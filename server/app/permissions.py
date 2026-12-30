@@ -42,6 +42,9 @@ AGENT_LINK = "agent.link"
 SCAN_CREDENTIAL_MANAGE = "scan.credential.manage"
 SCAN_VIEW = "scan.view"
 SCAN_MANAGE = "scan.manage"
+# Module 3: danh sách phần mềm được phép và bị cấm (NV-3.1.5). Xem danh sách và các máy vi phạm
+# thì theo VIEW_ALL; người có quyền này còn nhận thông báo về phần mềm bị cấm.
+SOFTWARE_POLICY_MANAGE = "software.policy.manage"
 # Hai quyền nhạy cảm của các module sau. Khai báo sẵn để tách riêng ngay từ đầu;
 # chưa có chức năng nào dùng tới.
 REMOTE_SCRIPT_RUN = "remote.script.run"
@@ -60,6 +63,7 @@ PERMISSIONS = {
     SCAN_CREDENTIAL_MANAGE: "Xem, thêm, sửa, xóa và thử thông tin xác thực dùng để quét",
     SCAN_VIEW: "Xem mục tiêu quét, phiên quét và kết quả",
     SCAN_MANAGE: "Thêm và sửa mục tiêu quét, danh sách loại trừ; chạy và dừng phiên quét",
+    SOFTWARE_POLICY_MANAGE: "Phân loại phần mềm được phép, bị cấm; nhận thông báo khi máy có phần mềm bị cấm",
     REMOTE_SCRIPT_RUN: "Chạy script từ xa",
     REPORT_SQL_QUERY: "Viết truy vấn SQL trực tiếp",
 }
@@ -69,7 +73,7 @@ PERMISSIONS = {
 ROLE_PERMISSIONS = {
     ROLE_ADMIN: set(PERMISSIONS),
     ROLE_INFRA: {VIEW_ALL, AGENT_MANAGE, AGENT_LINK,
-                 SCAN_CREDENTIAL_MANAGE, SCAN_VIEW, SCAN_MANAGE,
+                 SCAN_CREDENTIAL_MANAGE, SCAN_VIEW, SCAN_MANAGE, SOFTWARE_POLICY_MANAGE,
                  REMOTE_SCRIPT_RUN, REPORT_SQL_QUERY},
     # SRS giao việc nhập kho và thanh lý cho Quản lý tài sản (CC-7 đã chốt). Tạo tài sản từ
     # một máy do agent báo cáo cũng là "thêm tài sản" nên dùng ASSET_WRITE, không có quyền riêng.

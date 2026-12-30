@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Agent, Asset, AssetSoftware
+from . import software_watch
 
 # Thứ tự ưu tiên khi so khớp, theo FR-1.3 của SRS: (khóa, nhãn để ghép vào câu thông báo)
 MATCH_LABELS = {
@@ -169,9 +170,15 @@ def unique_software(software: list[dict]) -> list[dict]:
     return out
 
 
-def _sync_software(db: Session, asset: Asset, software: list[dict]) -> None:
+def _sync_software(db: Session, asset: Asset, software: list[dict], *, at: datetime | None = None,
+                   track: bool = False) -> None:
     """Đưa bảng asset_software về đúng danh sách vừa báo: chỉ thêm dòng mới và xóa dòng không
-    còn, để một báo cáo không đổi gì thì không ghi gì."""
+    còn, để một báo cáo không đổi gì thì không ghi gì.
+
+    Phần chênh lệch được chuyển cho software_watch.on_sync (lịch sử cài / gỡ, thông báo phần mềm
+    bị cấm). `track=True` chỉ khi đây là một lần kiểm kê LẶP LẠI của nguồn đang gắn với tài sản:
+    lần gắn đầu tiên, gắn bằng tay và bỏ gắn không phải là cài hay gỡ phần mềm. `at` để trống
+    (lúc xóa dữ liệu kỹ thuật) thì không chuyển gì."""
     def key(name: str, version: str) -> tuple[str, str]:
         return name.casefold(), version.casefold()
 
@@ -181,17 +188,22 @@ def _sync_software(db: Session, asset: Asset, software: list[dict]) -> None:
         wanted.setdefault(key(name, version), (name, version))
 
     rows = db.scalars(select(AssetSoftware).where(AssetSoftware.asset_id == asset.id)).all()
-    have = set()
+    have, known, before, removed = set(), set(), [], []
     for row in rows:
         k = key(row.name, row.version)
+        if k not in known:  # dòng lặp (nếu có) chỉ tính một lần
+            known.add(k)
+            before.append((row.name, row.version))
+            if k not in wanted:
+                removed.append((row.name, row.version))
         if k in wanted and k not in have:
             have.add(k)
         else:
             db.delete(row)
-    db.add_all(
-        AssetSoftware(asset_id=asset.id, name=name, version=version)
-        for k, (name, version) in wanted.items() if k not in have
-    )
+    added = [item for k, item in wanted.items() if k not in have]
+    db.add_all(AssetSoftware(asset_id=asset.id, name=name, version=version) for name, version in added)
+    if at is not None:
+        software_watch.on_sync(db, asset, before=before, added=added, removed=removed, at=at, track=track)
 
 
 # Phần dữ liệu kỹ thuật của asset mà hai nguồn tự động cùng ghi
@@ -210,8 +222,10 @@ def _lock_technical(db: Session, asset: Asset) -> None:
     db.refresh(asset, attribute_names=_TECHNICAL, with_for_update=True)
 
 
-def apply_report(db: Session, asset: Asset, agent: Agent) -> None:
-    """Chép báo cáo gần nhất của agent vào phần dữ liệu kỹ thuật của tài sản."""
+def apply_report(db: Session, asset: Asset, agent: Agent, *, track: bool = False) -> None:
+    """Chép báo cáo gần nhất của agent vào phần dữ liệu kỹ thuật của tài sản. `track=True` khi
+    agent đã gắn với tài sản này từ trước (một báo cáo định kỳ): thay đổi của danh sách phần mềm
+    khi đó được ghi vào lịch sử cài / gỡ."""
     report = agent.report
     if not report:  # agent vừa kết nạp, chưa báo cáo lần nào
         return
@@ -222,7 +236,7 @@ def apply_report(db: Session, asset: Asset, agent: Agent) -> None:
     seen = agent.last_seen or now()
     asset.first_seen = asset.first_seen or seen
     asset.last_seen = seen
-    _sync_software(db, asset, agent.software or [])
+    _sync_software(db, asset, agent.software or [], at=seen, track=track)
 
 
 def touch(asset: Asset, seen: datetime) -> None:
@@ -239,14 +253,15 @@ def _has_value(value) -> bool:
 
 
 def apply_scan(db: Session, asset: Asset, report: dict, *, software: list[dict] | None,
-               seen: datetime) -> None:
+               seen: datetime, track: bool = False) -> None:
     """Chép kết quả một lần quét sâu qua mạng vào phần dữ liệu kỹ thuật của tài sản. Chỉ gọi cho
     tài sản KHÔNG gắn agent nào (agent thắng quét mạng).
 
     Khác apply_report ở một điểm: quét mạng chỉ thấy một phần của máy (tùy giao thức), nên khóa
     nào báo cáo không có hoặc trống thì cột của tài sản GIỮ NGUYÊN chứ không về trống. Với
     asset.hardware cũng vậy, xét từng khóa. `software is None` (lần này không thu được) thì giữ
-    nguyên asset_software; danh sách rỗng mới là máy không có phần mềm nào."""
+    nguyên asset_software; danh sách rỗng mới là máy không có phần mềm nào. `track=True` khi
+    thiết bị quét đã gắn với tài sản này từ trước lần quét đang xử lý (xem _sync_software)."""
     for column in _COLUMNS:
         value = report.get(column)
         if _has_value(value) and getattr(asset, column) != value:
@@ -259,17 +274,19 @@ def apply_scan(db: Session, asset: Asset, report: dict, *, software: list[dict] 
         asset.hardware = hardware
     touch(asset, seen)
     if software is not None:
-        _sync_software(db, asset, software)
+        _sync_software(db, asset, software, at=seen, track=track)
 
 
 def clear_technical(db: Session, asset: Asset) -> None:
     """Xóa toàn bộ dữ liệu kỹ thuật một nguồn tự động đã ghi lên tài sản (dùng khi bỏ một lần
-    gắn nhầm: dữ liệu đang ghi là của máy khác)."""
+    gắn nhầm: dữ liệu đang ghi là của máy khác). Lịch sử cài / gỡ phần mềm của tài sản cũng là
+    của máy khác đó nên xóa theo."""
     for column in _COLUMNS:
         setattr(asset, column, None)
     asset.hardware = None
     asset.first_seen = asset.last_seen = None
     _sync_software(db, asset, [])
+    software_watch.forget(db, asset)
 
 
 def link(db: Session, agent: Agent, asset: Asset, matched_by: str) -> None:

@@ -455,6 +455,9 @@ class InventoryOut(OutModel):
     # Serial máy tự báo khác serial người nhập: có thể đã gắn nhầm máy hoặc nhập sai serial
     serial_differs: bool
     software: list[SoftwareOut]
+    # Tên các phần mềm trong `software` đang bị cấm (NV-3.1.5). Trường riêng chứ không gắn vào
+    # từng dòng của `software`, để hình dạng dòng phần mềm không đổi.
+    banned_software: list[str] = []
 
 
 # ---------- Module 1: thông tin xác thực dùng để quét (NV-1.1.1) ----------
@@ -1089,3 +1092,97 @@ class ScanCredentialTestOut(BaseModel):
     # `ssh_host_key` cho người dùng xác nhận rồi gọi lại kèm đúng dấu vân tay đó.
     needs_host_key_confirmation: bool = False
     ssh_host_key: str | None = None
+
+
+# ---------- Module 3: phần mềm đã cài, lịch sử cài / gỡ, được phép / bị cấm (NV-3.1.5) ----------
+
+# Khớp SOFTWARE_* trong models.py và SOFTWARE_ACTIONS trong static/app.js
+SoftwareAction = Literal["install", "remove"]
+# Khớp POLICY_* trong models.py và SOFTWARE_POLICIES trong static/app.js. "unclassified" không
+# lưu trong database: đó là tên chưa có dòng software_policy.
+SoftwarePolicyChoice = Literal["allowed", "banned", "unclassified"]
+
+
+class SoftwareChangeOut(BaseModel):
+    """Một dòng lịch sử: máy nào, phần mềm gì, cài hay gỡ, máy chủ phát hiện lúc nào."""
+    id: int
+    asset: AssetRef
+    name: str
+    version: str
+    action: SoftwareAction
+    detected_at: datetime
+
+
+class SoftwareChangePage(BaseModel):
+    items: list[SoftwareChangeOut]
+    total: int
+
+
+class SoftwareNameOut(BaseModel):
+    """Một tên phần mềm đang cài trên ít nhất một tài sản."""
+    name: str
+    machines: int  # số tài sản đang cài
+    versions: int  # số phiên bản khác nhau đang cài
+    policy: SoftwarePolicyChoice
+
+
+class SoftwareNamePage(BaseModel):
+    items: list[SoftwareNameOut]
+    total: int
+
+
+class SoftwarePolicyIn(InModel):
+    """Phân loại một tên phần mềm. `unclassified` là bỏ phân loại."""
+    name: str = Field(max_length=255)
+    policy: SoftwarePolicyChoice
+
+
+class SoftwarePolicyOut(BaseModel):
+    id: int | None  # trống khi tên vừa được bỏ phân loại
+    name: str
+    policy: SoftwarePolicyChoice
+    machines: int
+
+
+class SoftwarePolicyCounts(BaseModel):
+    allowed: int
+    banned: int
+
+
+class SoftwarePolicyPage(BaseModel):
+    items: list[SoftwarePolicyOut]
+    total: int
+    counts: SoftwarePolicyCounts
+
+
+class SoftwareViolationOut(BaseModel):
+    """Một phần mềm bị cấm đang cài trên một tài sản."""
+    asset: AssetRef
+    holder: str | None           # người hoặc nơi đang giữ máy
+    name: str
+    version: str
+    detected_at: datetime | None  # lần gần nhất lịch sử ghi "cài"; trống = có từ lần kiểm kê đầu
+    last_seen: datetime | None    # lần gần nhất thấy máy
+
+
+class SoftwareViolationPage(BaseModel):
+    items: list[SoftwareViolationOut]
+    total: int
+    machines: int  # số tài sản vi phạm (một máy có thể cài nhiều phần mềm bị cấm)
+
+
+# ---------- Thông báo trong ứng dụng (NT-6) ----------
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str
+    message: str
+    created_at: datetime
+    read: bool
+    asset: AssetRef | None
+
+
+class NotificationPage(BaseModel):
+    items: list[NotificationOut]
+    total: int
+    unread: int  # số thông báo chưa đọc của tài khoản, không phụ thuộc bộ lọc

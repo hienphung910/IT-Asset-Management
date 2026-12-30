@@ -16,7 +16,7 @@ from ..models import (
 from ..schemas import (
     AssetIn, AssetOut, AssetPage, CheckinIn, CheckoutIn, InventoryOut, LogOut, StatusIn,
 )
-from ..services import custody, inventory, scan_merge
+from ..services import custody, inventory, scan_merge, software_watch
 from ..permissions import ASSET_CUSTODY, ASSET_STATUS, ASSET_WRITE, VIEW_ALL, has_permission
 from ..services.auth import current_user, require_perm
 
@@ -285,6 +285,7 @@ def asset_inventory(asset_id: int, db: Session = Depends(get_db)):
         select(AssetSoftware).where(AssetSoftware.asset_id == asset.id)
         .order_by(func.lower(AssetSoftware.name), AssetSoftware.version)
     ).all()
+    banned = software_watch.banned_keys(db)
     return {
         "hostname": asset.hostname, "ip_address": asset.ip_address,
         "mac_address": asset.mac_address, "bios_uuid": asset.bios_uuid,
@@ -293,6 +294,7 @@ def asset_inventory(asset_id: int, db: Session = Depends(get_db)):
         "agent": db.scalar(select(Agent).where(Agent.asset_id == asset.id)),
         "scan_device": scan_merge.source_of(db, asset.id),
         "software": software,
+        "banned_software": sorted({row.name for row in software if row.name.casefold() in banned}),
         "serial_differs": bool(reported and asset.serial_number
                                and reported.lower() != asset.serial_number.strip().lower()),
     }

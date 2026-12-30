@@ -11,7 +11,7 @@ from ..models import (
 )
 from ..permissions import PERMISSIONS, ROLE_LABELS, ROLE_PERMISSIONS, USER_MANAGE
 from ..schemas import LoginIn, PasswordChangeIn, ProfileIn, RegisterIn, UserOut, UserUpdateIn
-from ..services import auth
+from ..services import auth, notifications
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 users_router = APIRouter(prefix="/api/users", tags=["users"])
@@ -190,5 +190,6 @@ def delete_user(user_id: int, db: Session = Depends(get_db),
             409, "Tài khoản này đã dừng một phiên quét nên không xóa được. Hãy khóa tài khoản thay cho xóa."
         )
     auth.delete_user_sessions(db, user.id)
+    notifications.forget_user(db, user.id)  # dấu "đã đọc" thông báo không phải thao tác cần giữ
     db.delete(user)
     db.commit()

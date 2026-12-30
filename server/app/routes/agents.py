@@ -121,7 +121,7 @@ def report(data: AgentReportIn, request: Request, db: Session = Depends(get_db),
         else:
             agent.pending_reason = reason
     else:
-        inventory.apply_report(db, agent.asset, agent)
+        inventory.apply_report(db, agent.asset, agent, track=True)
     try:
         db.commit()
     except IntegrityError:  # một agent khác vừa được gắn vào cùng tài sản

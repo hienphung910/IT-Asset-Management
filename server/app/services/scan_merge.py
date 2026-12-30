@@ -299,6 +299,7 @@ def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime)
     had_mac = clean_mac(result.mac_address) is not None
 
     link = link_of(db, device.id)
+    was_linked = link is not None  # đã gắn từ trước lần quét này: thay đổi phần mềm là cài / gỡ thật
     if link is None:
         if is_held(db, device.id):  # một người đã bỏ gắn: chờ người quyết, giữ nguyên câu lý do
             return
@@ -333,4 +334,4 @@ def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime)
         inventory.touch(asset, now)
         return
     software = report.pop("software", None)
-    inventory.apply_scan(db, asset, report, software=software, seen=now)
+    inventory.apply_scan(db, asset, report, software=software, seen=now, track=was_linked)
