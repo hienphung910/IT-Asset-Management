@@ -36,6 +36,8 @@ SECRET_KEY = base64.b64encode(os.urandom(32)).decode()
 MARK = "BiMat-" + base64.b16encode(os.urandom(6)).decode()
 SKIP_LIVE = os.environ.get("ITAM_SCANNER_SKIP_LIVE") == "1"
 RESTARTED = "Máy chủ khởi động lại khi phiên đang chạy."
+NO_MAC = ("Máy này chưa quét sâu được và chưa biết địa chỉ MAC nên chưa so khớp được với tài sản nào. "
+          "Quét sâu được máy này, hoặc gắn bằng tay vào tài sản có sẵn.")
 
 
 def rand(n: int = 3) -> str:
@@ -223,7 +225,7 @@ class SshScanApiTests(ApiTestCase):
         self.assertEqual((result["ssh_key_pending"], result["ssh_key_approved"]), (fingerprint, None))
         device_id = result["device"]["id"]
         self.assertEqual(self.rows("SELECT reason FROM scan_device_pending WHERE device_id = :id", id=device_id),
-                         [("Chưa so khớp với tài sản nào.",)])
+                         [(NO_MAC,)])  # máy chỉ dò được và không có MAC: chưa có gì để so với tài sản
         self.assertEqual(self.count("scan_device_link"), 0)
         last_run = self.ok(self.infra.call("GET", f"/api/scan-targets/{target['id']}"))["last_run"]
         self.assertEqual((last_run["id"], last_run["state"]), (first["id"], "done"))

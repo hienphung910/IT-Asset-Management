@@ -1,10 +1,14 @@
-"""Hợp nhất báo cáo của agent vào tài sản (NV-1.3.1).
+"""Hợp nhất dữ liệu của các nguồn tự động vào tài sản (NV-1.3.1).
 
 Ba việc: tìm tài sản khớp với một máy vừa báo cáo, chép dữ liệu kỹ thuật của báo cáo vào tài
 sản, và gắn / bỏ gắn một agent với một tài sản. Không hàm nào ở đây commit: người gọi commit
 một lần để mọi thay đổi nằm cùng transaction.
 
-Báo cáo KHÔNG BAO GIỜ ghi vào các trường do người quản lý: mã tài sản, tên, serial_number,
+Có hai nguồn: agent (find_match, apply_report, link, unlink) và thiết bị do quét mạng phát hiện
+(services/scan_merge.py, dùng lại find_asset, apply_scan, touch, clear_technical ở đây). Agent
+thắng quét mạng: tài sản đang gắn một agent thì quét mạng chỉ đẩy last_seen.
+
+Không nguồn nào ghi vào các trường do người quản lý: mã tài sản, tên, serial_number,
 model_id (hãng, model, danh mục), người giữ, vị trí, trạng thái, ghi chú. Serial, hãng và model
 mà máy tự báo nằm trong asset.hardware, để đối chiếu với phần người nhập.
 """
@@ -204,6 +208,53 @@ def apply_report(db: Session, asset: Asset, agent: Agent) -> None:
     _sync_software(db, asset, agent.software or [])
 
 
+def touch(asset: Asset, seen: datetime) -> None:
+    """Ghi nhận một lần vừa thấy máy mà không đổi dữ liệu kỹ thuật nào: đẩy last_seen lên nếu
+    `seen` mới hơn, đặt first_seen nếu còn trống."""
+    if asset.first_seen is None:
+        asset.first_seen = seen
+    if asset.last_seen is None or seen > asset.last_seen:
+        asset.last_seen = seen
+
+
+def _has_value(value) -> bool:
+    return value is not None and value != "" and value != []
+
+
+def apply_scan(db: Session, asset: Asset, report: dict, *, software: list[dict] | None,
+               seen: datetime) -> None:
+    """Chép kết quả một lần quét sâu qua mạng vào phần dữ liệu kỹ thuật của tài sản. Chỉ gọi cho
+    tài sản KHÔNG gắn agent nào (agent thắng quét mạng).
+
+    Khác apply_report ở một điểm: quét mạng chỉ thấy một phần của máy (tùy giao thức), nên khóa
+    nào báo cáo không có hoặc trống thì cột của tài sản GIỮ NGUYÊN chứ không về trống. Với
+    asset.hardware cũng vậy, xét từng khóa. `software is None` (lần này không thu được) thì giữ
+    nguyên asset_software; danh sách rỗng mới là máy không có phần mềm nào."""
+    for column in _COLUMNS:
+        value = report.get(column)
+        if _has_value(value) and getattr(asset, column) != value:
+            setattr(asset, column, value)
+    hardware = {key: (asset.hardware or {}).get(key) for key in _HARDWARE_KEYS}
+    for key in _HARDWARE_KEYS:
+        if _has_value(report.get(key)):
+            hardware[key] = report[key]
+    if asset.hardware != hardware:
+        asset.hardware = hardware
+    touch(asset, seen)
+    if software is not None:
+        _sync_software(db, asset, software)
+
+
+def clear_technical(db: Session, asset: Asset) -> None:
+    """Xóa toàn bộ dữ liệu kỹ thuật một nguồn tự động đã ghi lên tài sản (dùng khi bỏ một lần
+    gắn nhầm: dữ liệu đang ghi là của máy khác)."""
+    for column in _COLUMNS:
+        setattr(asset, column, None)
+    asset.hardware = None
+    asset.first_seen = asset.last_seen = None
+    _sync_software(db, asset, [])
+
+
 def link(db: Session, agent: Agent, asset: Asset, matched_by: str) -> None:
     """Gắn agent với tài sản và chép ngay báo cáo gần nhất sang."""
     agent.asset = asset
@@ -217,11 +268,7 @@ def unlink(db: Session, agent: Agent, reason: str) -> Asset | None:
     Agent quay về danh sách chờ xác nhận."""
     asset = agent.asset
     if asset is not None:
-        for column in _COLUMNS:
-            setattr(asset, column, None)
-        asset.hardware = None
-        asset.first_seen = asset.last_seen = None
-        _sync_software(db, asset, [])
+        clear_technical(db, asset)
     agent.asset = None
     agent.matched_by = None
     agent.pending_reason = reason

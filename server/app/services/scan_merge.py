@@ -1,0 +1,267 @@
+"""Gắn thiết bị quét với tài sản và ghi dữ liệu quét vào tài sản (NV-1.1.3, đợt 2; NV-1.3.1).
+
+`merge` chạy cho từng kết quả của một phiên quét, ngay sau `scan_results.store` và trong cùng
+transaction. Các hàm còn lại là phần dùng chung với ba thao tác bằng tay ở routes/scan_runs.py.
+Không hàm nào ở đây tự commit.
+
+Bất biến: mỗi thiết bị có đúng một trong hai dòng scan_device_link / scan_device_pending. Hai dòng
+này được đọc và ghi bằng câu truy vấn riêng (không qua quan hệ của ScanDevice): Session của một
+phiên quét sống suốt phiên, còn người dùng có thể gắn / bỏ gắn thiết bị ở giữa chừng.
+
+Thứ tự khóa ở MỌI đường (phiên quét và ba route bằng tay): dòng scan_device trước, dòng asset
+sau. Dòng asset được khóa TRƯỚC khi thêm scan_device_link hay custody_log: khóa ngoại của hai
+bảng đó tự lấy khóa chia sẻ trên dòng asset, và nâng khóa chia sẻ lên khóa ghi là kiểu deadlock
+kinh điển giữa hai transaction. Không bao giờ khóa asset_assignment.
+
+Quy tắc so khớp (dùng chung `inventory.find_asset` với agent):
+- Thiết bị đã có dữ liệu quét sâu: serial > BIOS UUID > MAC (mọi card) > tên máy. Tên máy chỉ được
+  dùng khi chính kết quả quét sâu đang xử lý có tên do MÁY TỰ BÁO; tên suy từ DNS ngược không
+  bao giờ dùng để tự gắn.
+- Thiết bị chỉ quét nông: chỉ theo MAC của thiết bị, đúng một tài sản. Không có MAC thì không
+  bao giờ tự gắn.
+- Tài sản đang gắn một AGENT không phải là xung đột (cùng một máy vừa có agent vừa trả lời trên
+  mạng là bình thường). Xung đột là tài sản đang gắn một THIẾT BỊ QUÉT khác.
+
+Quy tắc ghi vào tài sản ("agent thắng quét mạng"):
+- Tài sản đang gắn agent: chỉ đẩy last_seen (và đặt first_seen nếu trống).
+- Không có agent, kết quả quét sâu: ghi như báo cáo của agent nhưng không xóa trắng cột nào
+  (`inventory.apply_scan`).
+- Không có agent, kết quả nông hoặc lỗi: chỉ last_seen.
+
+Ba chốt chống ghi dữ liệu của máy này lên tài sản của máy khác:
+1. Trước khi ghi một kết quả quét sâu vào tài sản của thiết bị được gắn TỰ ĐỘNG: serial máy báo
+   khác serial đã ghi của tài sản thì không ghi gì, bỏ gắn, đưa thiết bị về chờ xác nhận. Lần
+   gắn bằng tay (manual / created) là quyết định của người nên không tự gỡ.
+2. (ở scan_results.find_device) Thiết bị chỉ nhận ra nhờ IP mà định danh đã lưu khác báo cáo
+   mới là máy khác: tạo thiết bị mới.
+3. Kết quả không quét sâu và không có MAC (thiết bị chỉ được nhận ra nhờ IP) không chứng minh
+   được đó vẫn là máy cũ: không đẩy last_seen của tài sản.
+"""
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..models import (
+    RESULT_DEEP, Agent, Asset, ScanDevice, ScanDeviceLink, ScanDevicePending, ScanResult,
+)
+from ..scanner import HostResult
+from ..scanner.report import clean_mac
+from . import inventory, scan_results
+
+MANUAL, CREATED = "manual", "created"
+# Lần gắn do người quyết: chốt 1 không tự gỡ
+HUMAN_LINKS = (MANUAL, CREATED)
+
+NO_MAC = ("Máy này chưa quét sâu được và chưa biết địa chỉ MAC nên chưa so khớp được với tài sản nào. "
+          "Quét sâu được máy này, hoặc gắn bằng tay vào tài sản có sẵn.")
+SHALLOW_NO_MATCH = ("Không tài sản nào có địa chỉ MAC của máy này. Máy chưa quét sâu được nên chỉ so "
+                    "được địa chỉ MAC.")
+CHANGED = "Tài sản khớp vừa thay đổi trong lúc so khớp. Phiên quét sau sẽ so khớp lại."
+
+
+# ----- Dòng link / pending và khóa -----
+
+def link_of(db: Session, device_id: int) -> ScanDeviceLink | None:
+    """Dòng gắn hiện tại của thiết bị, đọc thẳng từ database."""
+    return db.execute(select(ScanDeviceLink).where(ScanDeviceLink.device_id == device_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+
+
+def pending_of(db: Session, device_id: int) -> ScanDevicePending | None:
+    return db.execute(select(ScanDevicePending).where(ScanDevicePending.device_id == device_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+
+
+def set_pending(db: Session, device_id: int, reason: str) -> None:
+    """Đặt câu lý do chờ của thiết bị: sửa tại chỗ dòng đang có, lý do không đổi thì không ghi gì."""
+    reason = scan_results.cut(reason)
+    row = pending_of(db, device_id)
+    if row is None:
+        db.add(ScanDevicePending(device_id=device_id, reason=reason))
+    elif row.reason != reason:
+        row.reason = reason
+
+
+def lock_asset(db: Session, asset_id: int) -> Asset | None:
+    """Khóa dòng asset rồi đọc lại nó. Chỉ khóa đúng dòng asset (không join), nên không đụng tới
+    asset_assignment; SQLite bỏ qua FOR UPDATE."""
+    if db.execute(select(Asset.id).where(Asset.id == asset_id).with_for_update()).first() is None:
+        return None
+    return db.get(Asset, asset_id, populate_existing=True)
+
+
+def attach(db: Session, device_id: int, asset: Asset, matched_by: str) -> ScanDeviceLink:
+    """Gắn thiết bị đang chờ vào tài sản (dòng asset phải đã khóa): bỏ dòng pending, thêm dòng link."""
+    pending = pending_of(db, device_id)
+    if pending is not None:
+        db.delete(pending)
+    link = ScanDeviceLink(device_id=device_id, asset_id=asset.id, matched_by=matched_by)
+    db.add(link)
+    db.flush()
+    return link
+
+
+def detach(db: Session, link: ScanDeviceLink, reason: str) -> None:
+    """Bỏ gắn: xóa dòng link, thiết bị về chờ xác nhận kèm lý do."""
+    device_id = link.device_id
+    db.delete(link)
+    db.flush()
+    set_pending(db, device_id, reason)
+    db.flush()
+
+
+# ----- Tên gọi và dữ liệu của một thiết bị -----
+
+def latest_result(db: Session, device_id: int) -> ScanResult | None:
+    return db.scalar(select(ScanResult).where(ScanResult.device_id == device_id)
+                     .order_by(ScanResult.id.desc()).limit(1))
+
+
+def device_name(db: Session, device: ScanDevice) -> str:
+    """Tên để người đọc nhận ra thiết bị trong câu thông báo: tên máy, không có thì IP gần nhất."""
+    if device.hostname:
+        return device.hostname
+    latest = latest_result(db, device.id)
+    return latest.ip_address if latest is not None else f"số {device.id}"
+
+
+def asset_report(db: Session, device: ScanDevice, ip: str | None, *, software: bool) -> dict | None:
+    """Báo cáo dựng lại từ dữ liệu quét sâu đã lưu, thêm hai khóa `deep_report` không có:
+    `ip_address` (địa chỉ của kết quả đang xét) và `platform` (suy từ loại thiết bị)."""
+    report = scan_results.deep_report(db, device, software=software)
+    if report is None:
+        return None
+    report["ip_address"] = ip
+    report["platform"] = device.device_type if device.device_type != "unknown" else None
+    return report
+
+
+def has_agent(db: Session, asset_id: int) -> bool:
+    return db.scalar(select(Agent.id).where(Agent.asset_id == asset_id)) is not None
+
+
+def other_device_reason(db: Session, device_id: int, asset: Asset, label: str) -> str | None:
+    """Câu lý do khi tài sản đang gắn một thiết bị quét KHÁC; None khi còn trống."""
+    other = db.execute(select(ScanDeviceLink).where(ScanDeviceLink.asset_id == asset.id,
+                                                    ScanDeviceLink.device_id != device_id)
+                       .execution_options(populate_existing=True)).scalar_one_or_none()
+    if other is None:
+        return None
+    name = device_name(db, db.get(ScanDevice, other.device_id))
+    return (
+        f"Khớp tài sản {asset.asset_tag} theo {label}, nhưng tài sản này đang gắn với thiết bị quét "
+        f"khác ({name}). Nếu đây là cùng một máy thì bỏ gắn thiết bị quét đó trước."
+    )
+
+
+def apply_stored(db: Session, device: ScanDevice, asset: Asset) -> None:
+    """Sau một lần gắn bằng tay hoặc tạo tài sản: chép ngay những gì đã biết về thiết bị sang tài
+    sản (dòng asset phải đã khóa), theo đúng quy tắc "agent thắng". Thời điểm thấy là của kết quả
+    gần nhất."""
+    latest = latest_result(db, device.id)
+    if latest is None:
+        return
+    report = None if has_agent(db, asset.id) else asset_report(db, device, latest.ip_address, software=True)
+    if report is None:
+        inventory.touch(asset, latest.scanned_at)
+        return
+    # Danh sách phần mềm đã lưu rỗng có thể là "chưa lần nào thu được": không lấy đó làm căn cứ
+    # để xóa asset_software
+    software = report.pop("software") or None
+    inventory.apply_scan(db, asset, report, software=software, seen=latest.scanned_at)
+
+
+# ----- So khớp và ghi tự động -----
+
+def _match_report(db: Session, device: ScanDevice, result: HostResult, deep_now: bool) -> dict | None:
+    """Dữ liệu dùng để so khớp. Sâu hay nông xét theo dữ liệu ĐÃ LƯU của thiết bị, không theo kết
+    quả lần này: thiết bị từng quét sâu mà lần này chỉ dò được vẫn so theo serial, nếu không nó
+    sẽ gắn lại theo MAC vào đúng tài sản mà chốt 1 vừa gỡ. None = không có gì để so."""
+    stored = scan_results.deep_report(db, device, software=False)
+    if stored is None:
+        return {"mac_address": device.mac_address} if device.mac_address else None
+    # device.hostname có thể là tên từ DNS ngược; chỉ tên do máy tự báo ở lần này mới được so
+    stored["hostname"] = result.report.get("hostname") if deep_now else None
+    return stored
+
+
+def _try_link(db: Session, device: ScanDevice, result: HostResult, deep_now: bool) -> tuple[ScanDeviceLink, Asset] | None:
+    report = _match_report(db, device, result, deep_now)
+    if report is None:
+        set_pending(db, device.id, NO_MAC)
+        return None
+    shallow = "serial_number" not in report
+
+    def taken(asset: Asset, label: str) -> str | None:
+        return other_device_reason(db, device.id, asset, label)
+
+    asset, key, reason = inventory.find_asset(db, report, taken)
+    if asset is not None:
+        # Khóa tài sản rồi so lại: giữa lần đọc và lúc có khóa, tài sản có thể vừa được gắn với
+        # thiết bị khác hoặc vừa đổi serial
+        locked = lock_asset(db, asset.id)
+        again, key, reason = inventory.find_asset(db, report, taken)
+        if locked is None or again is None or again.id != asset.id:
+            asset, reason = None, reason or CHANGED
+        else:
+            asset = locked
+    if asset is None:
+        if shallow and reason == inventory.NO_MATCH:
+            reason = SHALLOW_NO_MATCH
+        set_pending(db, device.id, reason)
+        return None
+    return attach(db, device.id, asset, key), asset
+
+
+def _serial_changed(link: ScanDeviceLink, asset: Asset, serial: str) -> str:
+    label = inventory.MATCH_LABELS.get(link.matched_by)
+    if label is None or link.matched_by == "serial":
+        return (
+            f"Thiết bị này từng tự gắn với tài sản {asset.asset_tag}, nhưng nay máy báo serial {serial} "
+            f"còn tài sản ghi {asset.serial_number}. Kiểm tra rồi gắn bằng tay nếu đúng là một máy."
+        )
+    return inventory.serial_conflict(label, asset, serial)
+
+
+def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime) -> None:
+    """So khớp và ghi vào tài sản cho một kết quả vừa lưu (gọi ngay sau scan_results.store, khi
+    dòng scan_device đã được khóa). Tự gắn không ghi custody_log: không có người thao tác, cách
+    khớp nằm ở scan_device_link.matched_by."""
+    deep_now = result.outcome == RESULT_DEEP and isinstance(result.report, dict)
+    had_mac = clean_mac(result.mac_address) is not None
+
+    link = link_of(db, device.id)
+    if link is None:
+        linked = _try_link(db, device, result, deep_now)
+        if linked is None:
+            return
+        link, asset = linked
+    else:
+        asset = None
+
+    # Chốt 3: thấy nông chỉ theo IP không chứng minh được đây vẫn là máy đã gắn
+    if not deep_now and not had_mac:
+        return
+    if asset is None:
+        asset = lock_asset(db, link.asset_id)
+        if asset is None:
+            return
+
+    if deep_now:
+        # Chốt 1, xét trước mọi lần ghi (kể cả last_seen của tài sản đang gắn agent)
+        serial = inventory.meaningful(result.report.get("serial_number"))
+        if link.matched_by not in HUMAN_LINKS and serial and asset.serial_number \
+                and not inventory.same_serial(asset, serial):
+            detach(db, link, _serial_changed(link, asset, serial))
+            return
+
+    if not deep_now or has_agent(db, asset.id):
+        inventory.touch(asset, now)
+        return
+    report = asset_report(db, device, result.ip, software=result.software is not None)
+    if report is None:  # không thể xảy ra sau store_deep, nhưng đừng ghi gì khi không có dữ liệu
+        inventory.touch(asset, now)
+        return
+    software = report.pop("software", None)
+    inventory.apply_scan(db, asset, report, software=software, seen=now)

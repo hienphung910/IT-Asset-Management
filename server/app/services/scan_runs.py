@@ -26,17 +26,17 @@ import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from ..models import (
     AUDIT_SCAN_CREDENTIAL, AUDIT_USE, RESULT_DEEP, RESULT_ERROR, RESULT_SHALLOW, RUN_DONE, RUN_FAILED,
-    RUN_STOPPED, ScanExclusion, ScanResult, ScanRun, ScanRunEnd, ScanRunStop, ScanTarget, User,
+    RUN_STOPPED, ScanDevice, ScanExclusion, ScanResult, ScanRun, ScanRunEnd, ScanRunStop, ScanTarget, User,
 )
 from ..scanner import Credential, HostResult, ScanOptions, ScanPlan, run_scan
 from ..scanner.errors import CREDENTIAL as CREDENTIAL_BROKEN
-from . import audit, scan_results, scan_schedule, scan_secrets, scan_targets
+from . import audit, scan_merge, scan_results, scan_schedule, scan_secrets, scan_targets
 from .custody import BusinessError
 
 log = logging.getLogger("uvicorn.error")
@@ -417,7 +417,8 @@ class Runner:
             return RUN_FAILED, None  # đã bị đóng trước khi tới lượt; _finish giữ dòng đang có
         data = self._load(db, run_id)
         known: dict[str, list[str]] = data["known"]
-        state = {"stop": False, "ended": False, "closing": False, "unsaved": 0, "beat": time.monotonic()}
+        state = {"stop": False, "ended": False, "closing": False, "unsaved": 0, "unmerged": 0,
+                 "beat": time.monotonic()}
         logged_use: set[str] = set()
 
         def log_use(names) -> list[str]:
@@ -447,27 +448,47 @@ class Runner:
         def on_result(result: HostResult) -> None:
             # Lõi quét dừng cả phiên nếu callback này ném ngoại lệ, nên mọi lỗi lưu trữ dừng ở đây:
             # máy đó không có dòng kết quả, phiên đi tiếp và câu kết thúc nêu số máy không lưu được.
-            for attempt in (1, 2):
+            #
+            # Mỗi lần thử là một transaction: lưu kết quả (scan_results.store) rồi so khớp và ghi
+            # vào tài sản (scan_merge.merge). Phần sau tranh khóa dòng asset với người dùng và với
+            # báo cáo của agent; nó hỏng thì KHÔNG được kéo theo dòng kết quả: rollback, rồi thử
+            # lại, và sau hai lần hỏng thì lưu kết quả mà bỏ bước so khớp (phiên sau so khớp lại).
+            # Không dùng SAVEPOINT: nạn nhân deadlock của InnoDB mất cả transaction.
+            store_tries, merge_tries = 2, 2
+            while store_tries > 0:
                 added: list[str] = []
+                stage = "store"
                 try:
-                    scan_results.store(db, run_id, result, key_was_passed=bool(known.get(result.ip)),
-                                       now=now())
+                    moment = now()
+                    row = scan_results.store(db, run_id, result, key_was_passed=bool(known.get(result.ip)),
+                                             now=moment)
+                    if merge_tries > 0:
+                        stage = "merge"
+                        scan_merge.merge(db, db.get(ScanDevice, row.device_id), result, now=moment)
+                        db.flush()
+                        stage = "store"
                     # Cùng quy ước với ScanSummary.used_credentials: bộ hỏng ngay tại máy chủ
                     # (kind = credential) chưa hề được gửi tới máy nào nên không tính là đã dùng
                     added = log_use(a.credential for a in result.attempts if a.kind != CREDENTIAL_BROKEN)
                     db.execute(update(ScanRun).where(ScanRun.id == run_id).values(heartbeat_at=now()))
                     db.commit()
                     return
-                except (IntegrityError, StaleDataError):
-                    # Phiên khác vừa tạo thiết bị cùng MAC, hoặc dòng khóa SSH chờ duyệt vừa được
-                    # duyệt xong: làm lại, lần này sẽ thấy đúng trạng thái mới
-                    db.rollback()
-                    logged_use.difference_update(added)
                 except Exception as exc:  # noqa: BLE001
                     db.rollback()
                     logged_use.difference_update(added)
-                    log.error("Phiên quét #%s: không lưu được kết quả của một máy (%s).", run_id, type(exc).__name__)
-                    break
+                    # Làm lại được: phiên khác vừa tạo thiết bị cùng MAC hoặc vừa gắn cùng tài sản,
+                    # dòng khóa SSH chờ duyệt vừa được duyệt xong, deadlock, chờ khóa quá lâu
+                    again = isinstance(exc, (IntegrityError, StaleDataError, OperationalError))
+                    if stage == "merge":
+                        merge_tries = merge_tries - 1 if again else 0
+                        if merge_tries == 0:
+                            state["unmerged"] += 1
+                            log.error("Phiên quét #%s: không so khớp được một máy với tài sản (%s); "
+                                      "kết quả quét của máy đó vẫn được lưu.", run_id, type(exc).__name__)
+                        continue
+                    store_tries = store_tries - 1 if again else 0
+                    if not again:
+                        log.error("Phiên quét #%s: không lưu được kết quả của một máy (%s).", run_id, type(exc).__name__)
             state["unsaved"] += 1
 
         def should_stop() -> bool:
@@ -516,6 +537,9 @@ class Runner:
             notes.append("Không phân giải được tên máy: " + ", ".join(summary.unresolved) + ".")
         if summary.excluded_count:
             notes.append(f"Đã bỏ qua {summary.excluded_count} địa chỉ theo danh sách loại trừ.")
+        if state["unmerged"]:
+            notes.append(f"Chưa so khớp được {state['unmerged']} máy với tài sản; kết quả quét của các máy "
+                         "đó vẫn được lưu, phiên sau sẽ so khớp lại.")
         if state["unsaved"]:
             notes.append(f"Không lưu được kết quả của {state['unsaved']} máy; quét lại để lấy kết quả của các máy đó.")
         if summary.stopped:
