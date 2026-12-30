@@ -6,14 +6,16 @@ Không hàm nào ở đây tự commit.
 
 Bất biến: mỗi thiết bị có đúng một trong hai dòng scan_device_link / scan_device_pending. Hai dòng
 này được đọc và ghi bằng câu truy vấn riêng (không qua quan hệ của ScanDevice): Session của một
-phiên quét sống suốt phiên, còn người dùng có thể gắn / bỏ gắn thiết bị ở giữa chừng.
+phiên quét sống suốt phiên, còn người dùng có thể gắn / bỏ gắn thiết bị ở giữa chừng. Thiết bị
+đang chờ có thể kèm một dòng scan_device_hold (một người đã bỏ gắn nó: không tự gắn lại); thiết
+bị đã gắn thì không bao giờ có dòng đó.
 
 Thứ tự khóa ở MỌI đường (phiên quét và ba route bằng tay): dòng scan_device trước, dòng asset
 sau. Dòng asset được khóa TRƯỚC khi thêm scan_device_link hay custody_log: khóa ngoại của hai
 bảng đó tự lấy khóa chia sẻ trên dòng asset, và nâng khóa chia sẻ lên khóa ghi là kiểu deadlock
-kinh điển giữa hai transaction. Không bao giờ khóa asset_assignment. Báo cáo của agent cũng khóa
-dòng asset trước khi ghi (`inventory.apply_report`), nên "tài sản đã có agent chưa" xét sau khi
-có khóa là câu trả lời chắc chắn.
+kinh điển giữa hai transaction. Không bao giờ khóa asset_assignment. Agent cũng khóa dòng asset
+trước khi ghi nó và trước khi ghi agent.asset_id (`inventory.apply_report`, `inventory.link`), nên
+"tài sản đã có agent chưa" xét sau khi có khóa là câu trả lời chắc chắn.
 
 Quy tắc so khớp (dùng chung `inventory.find_asset` với agent):
 - Thiết bị đã có dữ liệu quét sâu: serial > BIOS UUID > MAC (mọi card) > tên máy. Tên máy chỉ được
@@ -41,11 +43,11 @@ Ba chốt chống ghi dữ liệu của máy này lên tài sản của máy kh�
 """
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    RESULT_DEEP, Agent, Asset, ScanDevice, ScanDeviceLink, ScanDevicePending, ScanResult,
+    RESULT_DEEP, Agent, Asset, ScanDevice, ScanDeviceHold, ScanDeviceLink, ScanDevicePending, ScanResult,
 )
 from ..scanner import HostResult
 from ..scanner.report import clean_mac
@@ -60,13 +62,9 @@ NO_MAC = ("Máy này chưa quét sâu được và chưa biết địa chỉ MAC
 SHALLOW_NO_MATCH = ("Không tài sản nào có địa chỉ MAC của máy này. Máy chưa quét sâu được nên chỉ so "
                     "được địa chỉ MAC.")
 CHANGED = "Tài sản khớp vừa thay đổi trong lúc so khớp. Phiên quét sau sẽ so khớp lại."
-# Đuôi cố định của câu lý do sau khi một NGƯỜI bấm bỏ gắn. Thiết bị có câu lý do kết thúc bằng
-# đuôi này không được phiên quét tự gắn lại: nếu không, phiên kế tiếp sẽ gắn nó vào đúng tài sản
-# người đó vừa gỡ. Hết hiệu lực khi người gắn bằng tay hoặc tạo tài sản (dòng pending bị xóa).
-# Không có cột riêng cho trạng thái này (đợt 2 không thêm bảng, không thêm cột), nên câu lý do
-# người dùng đọc được cũng chính là trạng thái: muốn bỏ quy tắc này thì bỏ lần gọi `is_held`
-# trong `merge`.
-HELD = " Thiết bị này không tự gắn lại; gắn bằng tay khi đã rõ đây là máy nào."
+# Câu nhắc ở cuối câu lý do sau khi một NGƯỜI bấm bỏ gắn. Chỉ là lời văn cho người đọc: thiết bị
+# có được tự gắn lại hay không do dòng scan_device_hold quyết định (`is_held`), không do câu này.
+HELD_NOTE = " Thiết bị này không tự gắn lại; gắn bằng tay khi đã rõ đây là máy nào."
 
 
 # ----- Dòng link / pending và khóa -----
@@ -93,16 +91,32 @@ def set_pending(db: Session, device_id: int, reason: str) -> None:
 
 
 def unlinked_by(actor_name: str, asset_tag: str) -> str:
-    """Câu lý do sau khi một người bỏ gắn bằng tay. Phần đầu được cắt trước, để đuôi HELD không
-    bao giờ bị `set_pending` cắt mất."""
+    """Câu lý do sau khi một người bỏ gắn bằng tay. Phần đầu được cắt trước để câu nhắc ở cuối
+    luôn còn đủ cho người đọc."""
     head = f"{actor_name} đã bỏ gắn khỏi tài sản {asset_tag}."
-    return scan_results.cut(head, scan_results.MESSAGE_MAX - len(HELD)) + HELD
+    return scan_results.cut(head, scan_results.MESSAGE_MAX - len(HELD_NOTE)) + HELD_NOTE
 
+
+# Dòng scan_device_hold: một người đã bỏ gắn thiết bị này, phiên quét không tự gắn lại (nếu không,
+# phiên kế tiếp sẽ gắn nó vào đúng tài sản người đó vừa gỡ). Như link / pending, dòng này đọc và
+# ghi bằng câu lệnh riêng, không qua đối tượng ORM: Session của phiên quét sống suốt phiên. Bên gọi
+# phải đang giữ khóa dòng scan_device. Chỉ ba route bằng tay ghi bảng này; `merge` chỉ đọc, và
+# chốt 1 (tự bỏ gắn vì serial mâu thuẫn) không giữ thiết bị.
 
 def is_held(db: Session, device_id: int) -> bool:
     """Thiết bị đang chờ vì một người đã bỏ gắn bằng tay: không tự gắn lại."""
-    pending = pending_of(db, device_id)
-    return pending is not None and pending.reason.endswith(HELD)
+    return db.scalar(select(ScanDeviceHold.device_id).where(ScanDeviceHold.device_id == device_id)) is not None
+
+
+def hold(db: Session, device_id: int) -> None:
+    """Giữ thiết bị vừa được một người bỏ gắn (gọi sau `detach`)."""
+    if not is_held(db, device_id):
+        db.execute(insert(ScanDeviceHold).values(device_id=device_id))
+
+
+def release(db: Session, device_id: int) -> None:
+    """Thôi giữ: một người vừa gắn thiết bị bằng tay hoặc tạo tài sản từ nó."""
+    db.execute(delete(ScanDeviceHold).where(ScanDeviceHold.device_id == device_id))
 
 
 def lock_asset(db: Session, asset_id: int) -> Asset | None:

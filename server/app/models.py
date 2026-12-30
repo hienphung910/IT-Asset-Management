@@ -829,6 +829,17 @@ class ScanDevicePending(Base):
     reason: Mapped[str] = mapped_column(String(500))
 
 
+class ScanDeviceHold(Base):
+    """Thiết bị mà một người đã bấm "Bỏ gắn": phiên quét không được tự gắn lại (bổ sung đã duyệt
+    30/12/2026). Có dòng nghĩa là đang giữ; ai bỏ gắn và lúc nào đã có ở custody_log (scan_unlink)
+    nên không lặp lại ở đây. Dòng chỉ tồn tại khi thiết bị đang chờ xác nhận: route bỏ gắn thêm,
+    gắn bằng tay và tạo tài sản xóa, phiên quét chỉ đọc."""
+
+    __tablename__ = "scan_device_hold"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
+
+
 # Khóa máy chủ SSH (bổ sung đã duyệt 24/12/2026). Phiên quét chỉ gửi bí mật SSH cho máy đưa ra
 # đúng khóa đã duyệt; máy chưa có khóa đã duyệt thì không nhận bí mật nào.
 

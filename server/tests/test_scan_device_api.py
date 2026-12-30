@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 
-from app.models import Asset, CustodyLog, ScanDevice, ScanDeviceSshKeySeen, ScanResult
+from app.models import Asset, CustodyLog, ScanDevice, ScanDevicePending, ScanDeviceSshKeySeen, ScanResult
 from app.services import scan_merge
 from tests import test_scan_merge as merge_base
 from tests import test_scan_runs as base
@@ -101,6 +101,10 @@ class ApiTestCase(merge_base.MergeTestCase):
 
     def create(self, device_id: int, role: str = "admin"):
         return self.client(role).call("POST", f"/api/scan-devices/{device_id}/asset")
+
+    def assert_no_hold_field(self, data: dict):
+        """Trạng thái "đang giữ" không lộ ra ở response: không có khóa nào nói về nó."""
+        self.assertEqual([key for key in data if "hold" in key or "held" in key], [], data)
 
     def assert_blank(self, values: dict):
         self.assertEqual(values, dict.fromkeys(values))
@@ -281,9 +285,12 @@ class UnlinkTests(ApiTestCase):
 
         data = self.ok(self.unlink(device.id, "manager"))
 
-        reason = f"{actor['full_name']} đã bỏ gắn khỏi tài sản {asset.asset_tag}." + scan_merge.HELD
+        reason = f"{actor['full_name']} đã bỏ gắn khỏi tài sản {asset.asset_tag}." + scan_merge.HELD_NOTE
         self.assertEqual((data["state"], data["asset"], data["pending_reason"]), ("pending", None, reason))
         self.assert_pending(1, reason)
+        self.assertTrue(self.held(device))
+        self.assert_no_hold_field(data)
+        self.assert_no_hold_field(self.ok(self.admin.call("GET", f"/api/scan-devices/{device.id}")))
         self.assert_blank(self.snapshot(asset, TECHNICAL))
         self.assertEqual(self.asset_software(asset), [])
         self.assertEqual(self.snapshot(asset, MANAGED), before)
@@ -296,9 +303,17 @@ class UnlinkTests(ApiTestCase):
         self.assert_pending(1, reason)
         self.assert_blank(self.snapshot(asset, TECHNICAL))
 
+        # Trạng thái giữ không nằm ở câu chữ: câu lý do bị đổi thành câu khác thì vẫn không gắn lại
+        self.db.execute(update(ScanDevicePending).where(ScanDevicePending.device_id == device.id)
+                        .values(reason="Một câu lý do khác."))
+        self.db.commit()
+        self.scan(1)
+        self.assert_pending(1, "Một câu lý do khác.")
+        self.assertTrue(self.held(device))
+
         # Người gắn lại bằng tay: hết giữ, dữ liệu đã lưu của thiết bị được chép lại ngay
         self.ok(self.link(device.id, asset.asset_tag))
-        self.assert_linked(1, asset, "manual")
+        self.assert_linked(1, asset, "manual")  # kèm khẳng định: dòng hold đã bị xóa
         self.assertEqual(self.snapshot(asset)["hostname"], host)
         self.scan(1)
         self.assert_linked(1, asset, "manual")
@@ -342,6 +357,22 @@ class UnlinkTests(ApiTestCase):
         # MAC vẫn khớp, nhưng thiết bị đang được giữ: không tự gắn lại
         self.scan(1)
         self.assertIsNone(self.link(self.device_at(1)))
+
+    def test_creating_an_asset_from_a_held_device_releases_it(self):
+        asset, device, host = self.deep_linked(1)
+        self.ok(self.unlink(device.id))
+        self.assertTrue(self.held(device))
+        # Serial của máy đang thuộc tài sản cũ nên chưa tạo được: thiết bị vẫn chờ và vẫn được giữ
+        self.refused(self.create(device.id), 409)
+        self.assertTrue(self.held(device))
+
+        self.ok(self.admin.call("PUT", f"/api/assets/{asset.id}", {"name": asset.name, "serial_number": serial()}))
+        created = self.ok(self.create(device.id), 201)
+        self.assertEqual(created["matched_by"], "created")
+        self.assertFalse(self.held(device))
+        self.assertNotEqual(created["asset"]["id"], asset.id)
+        self.scan(1)
+        self.assert_linked(1, self.fresh().get(Asset, created["asset"]["id"]), "created")
 
     def test_unlink_of_a_pending_device_is_refused(self):
         (device_id,) = self.pending(1)

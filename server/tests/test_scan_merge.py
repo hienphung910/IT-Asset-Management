@@ -20,8 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.models import (
-    Agent, Asset, AssetSoftware, CustodyLog, EnrollmentCode, ScanDevice, ScanDeviceIdentity, ScanDeviceLink,
-    ScanDevicePending, ScanResult,
+    Agent, Asset, AssetSoftware, CustodyLog, EnrollmentCode, ScanDevice, ScanDeviceHold, ScanDeviceIdentity,
+    ScanDeviceLink, ScanDevicePending, ScanResult,
 )
 from app.scanner import ProbeResult, guess_device_type
 from app.services import inventory, scan_merge
@@ -107,12 +107,17 @@ class MergeTestCase(base.ServiceTestCase):
         row = self.fresh().get(ScanDevicePending, device.id)
         return row.reason if row is not None else None
 
+    def held(self, device: ScanDevice) -> bool:
+        """Có dòng scan_device_hold (một người đã bỏ gắn thiết bị này)."""
+        return self.fresh().get(ScanDeviceHold, device.id) is not None
+
     def assert_linked(self, last: int, asset: Asset, matched_by: str) -> ScanDevice:
         device = self.device_at(last)
         link = self.link(device)
         self.assertIsNotNone(link, self.reason(device))
         self.assertEqual((link.asset_id, link.matched_by), (asset.id, matched_by))
         self.assertIsNone(self.reason(device))  # bất biến: có link thì không có pending
+        self.assertFalse(self.held(device))  # bất biến: dòng hold chỉ có ở thiết bị đang chờ
         return device
 
     def assert_pending(self, last: int, reason: str) -> ScanDevice:
@@ -730,40 +735,111 @@ class IsolationTests(MergeTestCase):
         self.assertIn("đang gắn với thiết bị quét khác", self.reason(self.device_at(2)))
         self.assertEqual(self.link(winner).asset_id, asset.id)
 
-    def test_manual_unlink_holds_the_device_until_a_person_links_it(self):
-        """Sau khi một NGƯỜI bỏ gắn, phiên quét không tự gắn lại và không viết lại câu lý do; lần gắn
-        kế tiếp (xóa dòng pending) làm hết giữ."""
+    def unlink_by_hand(self, device: ScanDevice, asset: Asset) -> str:
+        """Phần của route bỏ gắn ở lớp dịch vụ: gỡ link, đặt câu lý do, giữ thiết bị."""
+        reason = scan_merge.unlinked_by("Người Thử", asset.asset_tag)
+        scan_merge.detach(self.db, scan_merge.link_of(self.db, device.id), reason)
+        scan_merge.hold(self.db, device.id)
+        self.db.commit()
+        return reason
+
+    def test_manual_unlink_holds_the_device_until_a_person_releases_it(self):
+        """Sau khi một NGƯỜI bỏ gắn, phiên quét không tự gắn lại và không viết lại câu lý do, cho
+        tới khi dòng scan_device_hold bị xóa (gắn bằng tay, tạo tài sản)."""
+        sn = serial()
+        asset = self.make_asset(serial_number=sn)
+        self.deep_host(1, mac=rand_mac(), serial_number=sn, os_name="Ubuntu 24.04")
+        self.scan(1)
+        device = self.assert_linked(1, asset, "serial")
+        reason = self.unlink_by_hand(device, asset)
+        self.assertTrue(self.held(device))
+
+        self.scan(1)
+        self.assert_pending(1, reason)
+        self.assertTrue(self.held(device))  # phiên quét chỉ đọc dòng này
+
+        scan_merge.release(self.db, device.id)
+        self.db.commit()
+        self.assertFalse(self.held(device))
+        self.scan(1)
+        self.assert_linked(1, asset, "serial")
+
+    def test_hold_does_not_depend_on_the_reason_text(self):
+        """Trạng thái giữ nằm ở bảng scan_device_hold, không suy từ câu chữ: đổi câu lý do của một
+        thiết bị đang giữ thành câu khác thì một kết quả quét khớp vẫn không gắn lại."""
+        sn = serial()
+        asset = self.make_asset(serial_number=sn)
+        self.deep_host(1, mac=rand_mac(), serial_number=sn, os_name="Ubuntu 24.04")
+        self.scan(1)
+        device = self.assert_linked(1, asset, "serial")
+        self.unlink_by_hand(device, asset)
+
+        scan_merge.set_pending(self.db, device.id, "Một câu lý do khác.")
+        self.db.commit()
+        self.assertTrue(scan_merge.is_held(self.db, device.id))
+        self.scan(1)
+        self.assert_pending(1, "Một câu lý do khác.")
+        self.assertTrue(self.held(device))
+
+    def test_the_advice_sentence_alone_holds_nothing(self):
+        """Chiều ngược lại: câu lý do có đủ câu nhắc "không tự gắn lại" mà không có dòng hold thì
+        chỉ là lời văn, phiên sau so khớp lại như mọi thiết bị đang chờ."""
         sn = serial()
         asset = self.make_asset(serial_number=sn)
         self.deep_host(1, mac=rand_mac(), serial_number=sn, os_name="Ubuntu 24.04")
         self.scan(1)
         device = self.assert_linked(1, asset, "serial")
         reason = scan_merge.unlinked_by("Người Thử", asset.asset_tag)
-        scan_merge.detach(self.db, scan_merge.link_of(self.db, device.id), reason)
+        self.assertTrue(reason.endswith(scan_merge.HELD_NOTE))
+        scan_merge.detach(self.db, scan_merge.link_of(self.db, device.id), reason)  # không gọi hold
         self.db.commit()
-
-        self.scan(1)
-        self.assert_pending(1, reason)
-        self.assertTrue(scan_merge.is_held(self.db, device.id))
-
-        # Câu lý do thường (không có đuôi giữ) thì phiên sau so khớp lại như cũ
-        scan_merge.set_pending(self.db, device.id, "Một câu lý do khác.")
-        self.db.commit()
+        self.assertEqual(self.reason(device), reason)
         self.assertFalse(scan_merge.is_held(self.db, device.id))
+
         self.scan(1)
         self.assert_linked(1, asset, "serial")
 
-    def test_hold_marker_survives_the_length_limit(self):
+    def test_unlink_reason_keeps_the_advice_within_the_length_limit(self):
         reason = scan_merge.unlinked_by("Tên Rất Dài " * 60, "TS-" + "9" * 47)
         self.assertEqual(len(reason), 500)
-        self.assertTrue(reason.endswith(scan_merge.HELD))
+        self.assertTrue(reason.endswith(scan_merge.HELD_NOTE))
         device = ScanDevice(device_type="unknown")
         self.db.add(device)
         self.db.flush()
         scan_merge.set_pending(self.db, device.id, reason)
         self.db.commit()
-        self.assertEqual(self.reason(device), reason)  # set_pending không cắt mất đuôi
-        self.assertTrue(scan_merge.is_held(self.db, device.id))
+        self.assertEqual(self.reason(device), reason)  # set_pending không cắt mất câu nhắc
+
+    def test_hold_and_release_can_be_repeated(self):
+        device = ScanDevice(device_type="unknown")
+        self.db.add(device)
+        self.db.flush()
+        scan_merge.set_pending(self.db, device.id, "Đang chờ.")
+        scan_merge.release(self.db, device.id)  # chưa giữ: không lỗi
+        scan_merge.hold(self.db, device.id)
+        scan_merge.hold(self.db, device.id)  # đã giữ: không thêm dòng thứ hai
+        self.db.commit()
+        self.assertTrue(self.held(device))
+        scan_merge.release(self.db, device.id)
+        self.db.commit()
+        self.assertFalse(self.held(device))
+
+    def test_guard_1_does_not_hold_the_device(self):
+        """Chốt 1 tự bỏ gắn vì serial mâu thuẫn: không có người bấm, nên không có dòng hold. Thiết
+        bị không gắn lại vì serial vẫn mâu thuẫn; hết mâu thuẫn thì phiên sau tự gắn lại."""
+        mac, sn, new = rand_mac(), serial(), serial()
+        asset = self.make_asset(serial_number=sn)
+        host = self.deep_host(1, mac=mac, serial_number=sn)
+        self.scan(1)
+        device = self.assert_linked(1, asset, "serial")
+        host.report = dict(host.report, serial_number=new)
+        self.scan(1)
+        self.assertIsNone(self.link(device))
+        self.assertFalse(self.held(device))
+
+        host.report = dict(host.report, serial_number=sn)
+        self.scan(1)
+        self.assert_linked(1, asset, "serial")
 
     def test_every_device_has_exactly_one_of_link_and_pending(self):
         devices = self.fresh().scalar(select(func.count()).select_from(ScanDevice))
@@ -772,6 +848,13 @@ class IsolationTests(MergeTestCase):
         both = self.db.scalar(select(func.count()).select_from(ScanDeviceLink)
                               .join(ScanDevicePending, ScanDevicePending.device_id == ScanDeviceLink.device_id))
         self.assertEqual((links + pending, both), (devices, 0))
+        # Dòng hold chỉ tồn tại khi thiết bị đang chờ xác nhận
+        held_linked = self.db.scalar(select(func.count()).select_from(ScanDeviceHold)
+                                     .join(ScanDeviceLink, ScanDeviceLink.device_id == ScanDeviceHold.device_id))
+        held = self.db.scalar(select(func.count()).select_from(ScanDeviceHold))
+        held_pending = self.db.scalar(select(func.count()).select_from(ScanDeviceHold)
+                                      .join(ScanDevicePending, ScanDevicePending.device_id == ScanDeviceHold.device_id))
+        self.assertEqual((held_linked, held_pending), (0, held))
 
 
 if __name__ == "__main__":

@@ -228,6 +228,7 @@ def link_device(device_id: int, data: AgentLinkIn, db: Session = Depends(get_db)
         })
     name = scan_merge.device_name(db, device)
     try:
+        scan_merge.release(db, device.id)
         scan_merge.attach(db, device.id, asset, scan_merge.MANUAL)
         scan_merge.apply_stored(db, device, asset)
         custody.add_log(db, asset, actor, "scan_link", None, None,
@@ -242,7 +243,8 @@ def link_device(device_id: int, data: AgentLinkIn, db: Session = Depends(get_db)
 @router.post("/scan-devices/{device_id}/unlink", response_model=ScanDeviceOut)
 def unlink_device(device_id: int, db: Session = Depends(get_db),
                   actor: User = Depends(require_perm(AGENT_LINK))):
-    """Sửa một lần gắn nhầm: thiết bị về chờ xác nhận và không tự gắn lại. Dữ liệu kỹ thuật trên
+    """Sửa một lần gắn nhầm: thiết bị về chờ xác nhận và không tự gắn lại (dòng scan_device_hold,
+    cho tới khi một người gắn bằng tay hoặc tạo tài sản từ nó). Dữ liệu kỹ thuật trên
     tài sản chỉ bị xóa khi nó do chính quét mạng ghi: tài sản không gắn agent nào (agent thắng
     quét mạng, nên có agent thì dữ liệu là của agent) VÀ thiết bị đã từng quét sâu được."""
     device = _get_device(db, device_id, lock=True)
@@ -253,6 +255,7 @@ def unlink_device(device_id: int, db: Session = Depends(get_db),
     clear = not scan_merge.has_agent(db, asset.id) and scan_merge.has_deep_data(device)
     name = scan_merge.device_name(db, device)
     scan_merge.detach(db, link, scan_merge.unlinked_by(actor.full_name, asset.asset_tag))
+    scan_merge.hold(db, device.id)
     if clear:
         inventory.clear_technical(db, asset)
     custody.add_log(db, asset, actor, "scan_unlink", None, None,
@@ -293,6 +296,7 @@ def create_asset_from_device(device_id: int, db: Session = Depends(get_db),
     try:
         asset = add_asset(db, actor, values,
                           log_note=f"Tạo từ thiết bị {scan_merge.device_name(db, device)} do quét mạng phát hiện")
+        scan_merge.release(db, device.id)
         scan_merge.attach(db, device.id, asset, scan_merge.CREATED)
         scan_merge.apply_stored(db, device, asset)
         db.commit()
