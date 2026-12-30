@@ -2842,7 +2842,7 @@ async function viewScanDevices() {
     <section class="panel table-panel" id="devices-linked"></section>`;
 
   const machine = d => `
-    <a class="cell-name mono" href="#/discovery/devices/${d.id}">${d.hostname ? esc(d.hostname) : `Thiết bị số ${d.id}`}</a>
+    <a class="cell-name ${d.hostname ? "mono" : ""}" href="#/discovery/devices/${d.id}">${d.hostname ? esc(d.hostname) : `Thiết bị số ${d.id}`}</a>
     <div class="cell-sub">${esc(SCAN_DEVICE_TYPES[d.device_type] || d.device_type)}</div>`;
   const btn = (act, d, label, primary) =>
     `<button class="btn btn-sm ${primary ? "btn-primary" : ""}" data-act="${act}" data-id="${d.id}">${label}</button>`;
@@ -2876,7 +2876,7 @@ async function viewScanDevices() {
               <td>${scanSeenCell(d)}</td>
               <td class="reason">${esc(d.pending_reason || "")}</td>
               <td><div class="row-actions">
-                ${canCreate && scanDeviceCreatable(d) ? btn("create", d, "Tạo tài sản", true) : ""}
+                ${canCreate && scanDeviceCreatable(d) ? btn("create", d, "Tạo tài sản", d.has_deep_data) : ""}
                 ${canLink ? btn("link", d, "Gắn vào tài sản có sẵn") : ""}
               </div></td>
             </tr>`).join("") || emptyRow(5, deviceView.q ? "Không có máy chờ xác nhận nào khớp ô tìm."
@@ -2986,11 +2986,11 @@ async function viewScanDevice(id) {
       <div class="page-head">
         <div>
           <a class="back" href="#/discovery/devices">← Thiết bị quét</a>
-          <h1 class="mono device-title">${esc(name)}</h1>
+          <h1 class="device-title ${d.hostname ? "mono" : ""}">${esc(name)}</h1>
           <p class="subtitle">${esc(SCAN_DEVICE_TYPES[d.device_type] || d.device_type)} · do quét mạng phát hiện</p>
         </div>
         <div class="row-actions">
-          ${d.state === "pending" && canCreate && scanDeviceCreatable(d) ? `<button class="btn btn-primary" data-act="create">Tạo tài sản</button>` : ""}
+          ${d.state === "pending" && canCreate && scanDeviceCreatable(d) ? `<button class="btn ${d.has_deep_data ? "btn-primary" : ""}" data-act="create">Tạo tài sản</button>` : ""}
           ${d.state === "pending" && canLink ? `<button class="btn" data-act="link">Gắn vào tài sản có sẵn</button>` : ""}
           ${d.state === "linked" && canLink ? `<button class="btn" data-act="unlink">Bỏ gắn</button>` : ""}
         </div>

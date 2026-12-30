@@ -422,7 +422,7 @@
   table.devices td { vertical-align: top; }
   table.devices td.reason { min-width: 200px; max-width: 320px; }
   table.devices .row-actions { flex-direction: column; align-items: stretch; }
-  td.device-host { min-width: 110px; max-width: 200px; overflow-wrap: anywhere; }
+  td.device-host { min-width: 132px; max-width: 200px; overflow-wrap: anywhere; }
   td.device-host .cell-name { white-space: normal; }
   td.device-asset { min-width: 110px; max-width: 220px; overflow-wrap: anywhere; }
   h1.device-title { overflow-wrap: anywhere; }
