@@ -356,7 +356,7 @@
       });
     },
   });
-  M.action("seg:notif", (v) => M.go("notifications" + (v === "unread" ? "?f=unread" : "")));
+  M.action("seg:notif", (v) => M.go("mau/notifications" + (v === "unread" ? "?f=unread" : "")));   // #/notifications nay là màn thật
   M.action("notif-all", () => { M.myNotifications().forEach((n) => (n.read = true)); M.refresh(); return "Đã đánh dấu tất cả là đã đọc."; });
   M.action("notif-open", (el, id) => { const n = D.notifications.find((x) => x.id === id); n.read = true; if (location.hash === n.href) M.refresh(); else location.hash = n.href; });
 
@@ -472,7 +472,7 @@
               { h: "Nghiệp vụ", cls: "wrap", r: (r) => `<b>${M.esc(r.name)}</b>` },
               { h: "So với code", r: (r) => M.pill(M.ST_LABEL[r.st], { done: "ok", partial: "warn", todo: "mute" }[r.st]) },
               /* Đường dẫn đã có màn thật thì link mở màn thật, kèm link sang bản mẫu của nó (#/mau/...) */
-              { h: "Màn hình", cls: "wrap", r: (r) => r.screens.map((s) => `<a class="mono small" href="#/${s}">#/${M.esc(s)}</a>${M.isReal(s) ? ` <a class="small muted" href="#/mau/${s}">bản mẫu</a>` : ""}`).join("<br>") },
+              { h: "Màn hình", cls: "wrap", r: (r) => r.screens.map((s) => `<a class="mono small" href="#/${s}">#/${M.esc(s)}</a>${M.isReal(s) && M.canOpen("mau/" + s) ? ` <a class="small muted" href="#/mau/${s}">bản mẫu</a>` : ""}`).join("<br>") },
             ],
             rows,
           }),

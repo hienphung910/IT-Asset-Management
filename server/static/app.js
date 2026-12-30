@@ -157,6 +157,7 @@ const FIELD_LABELS = {
   addresses: "Địa chỉ", address: "Địa chỉ", credential_ids: "Bộ thông tin xác thực",
   schedule_kind: "Kiểu lịch", run_at: "Thời điểm chạy", starts_at: "Thời điểm bắt đầu",
   every_minutes: "Chu kỳ lặp", weekly: "Lịch theo tuần", enabled: "Trạng thái bật / tắt",
+  policy: "Phân loại",
   host: "Máy cần thử", ssh_host_key: "Khóa máy chủ SSH", fingerprint: "Dấu vân tay của khóa",
 };
 // Agent (Module 1). MATCHED_BY: máy được gắn với tài sản nhờ đâu (Agent.matched_by phía server)
@@ -627,15 +628,18 @@ function machineInfo(m, hw) {
 
 // Bảng phần mềm đã cài, có ô lọc theo tên. Chèn vào trang xong thì gọi bindSoftwareFilter.
 // collapsed: gói trong một mục thu gọn (hồ sơ kỹ thuật của tài sản đã dài sẵn).
-function softwareList(software, collapsed = false, empty = "Agent chưa báo phần mềm nào.") {
+// banned: các tên đang bị cấm có trên máy này (InventoryOut.banned_software); dòng đó được đánh dấu.
+function softwareList(software, collapsed = false, empty = "Agent chưa báo phần mềm nào.", banned = []) {
   if (!software.length) return `<p class="note-hint">${esc(empty)}</p>`;
   const title = `Phần mềm đã cài (${software.length})`;
+  const bad = new Set(banned.map(name => name.toLowerCase()));
+  const mark = s => bad.has(s.name.toLowerCase()) ? ` ${runLed(SOFTWARE_POLICIES, "banned")}` : "";
   const body = `
         <input type="search" class="sw-filter" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm">
         <div class="table-scroll"><table>
           <thead><tr><th>Tên</th><th>Phiên bản</th></tr></thead>
           <tbody class="sw-rows">${software.map(s =>
-            `<tr><td>${esc(s.name)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")}</tbody>
+            `<tr><td>${esc(s.name)}${mark(s)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")}</tbody>
         </table></div>`;
   return collapsed
     ? `<details class="software"><summary>${title}</summary>${body}</details>`
@@ -656,7 +660,8 @@ function bindSoftwareFilter(root) {
 // câu nói rõ dữ liệu đến từ nguồn nào. Tài sản gắn cả hai nguồn thì dữ liệu là của agent (agent
 // thắng quét mạng); quét mạng khi đó chỉ cập nhật thời điểm thấy máy.
 // inv = null: tài khoản không được xem (vai trò Nhân viên) nên không vẽ gì.
-function inventoryPanel(a, inv) {
+// changes: trang đầu của lịch sử cài / gỡ phần mềm của tài sản (/api/software-changes?asset_id=…).
+function inventoryPanel(a, inv, changes) {
   if (!inv) return "";
   const dev = inv.scan_device;
   const devLink = dev ? `<a class="mono" href="#/discovery/devices/${dev.id}">${esc(dev.hostname || dev.ip_address || "số " + dev.id)}</a>` : "";
@@ -686,17 +691,35 @@ function inventoryPanel(a, inv) {
       ${bare ? `<p class="note-hint">Máy này chưa quét sâu được nên mới chỉ biết thời điểm thấy máy trên mạng. Cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên.</p>` : `
       ${machineInfo(inv, hw)}
       ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể ${inv.agent || !dev ? "agent" : "thiết bị quét"} đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
-      ${softwareList(inv.software, true, inv.agent || !dev ? "Agent chưa báo phần mềm nào." : "Quét mạng chưa thu được danh sách phần mềm của máy này.")}`}
+      ${inv.banned_software.length ? `<p class="warn">Máy này đang cài phần mềm bị cấm: ${esc(inv.banned_software.join(", "))}. <a href="#/software/violations" data-violations-of="${esc(a.asset_tag)}">Xem ở danh sách máy vi phạm</a></p>` : ""}
+      ${softwareList(inv.software, true, inv.agent || !dev ? "Agent chưa báo phần mềm nào." : "Quét mạng chưa thu được danh sách phần mềm của máy này.", inv.banned_software)}
+      ${softwareHistory(a, changes)}`}
     </section>`;
+}
+
+// Lịch sử cài / gỡ phần mềm của một tài sản, trong một mục thu gọn ở hồ sơ kỹ thuật
+function softwareHistory(a, page) {
+  if (!page || !page.total) return `<p class="note-hint">Chưa ghi nhận lần cài hay gỡ phần mềm nào trên máy này. Lần kiểm kê đầu tiên của máy không tính là cài.</p>`;
+  return `<details class="software">
+        <summary>Lịch sử cài / gỡ phần mềm (${page.total})</summary>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Phát hiện lúc</th><th>Phần mềm</th><th>Phiên bản</th><th>Thay đổi</th></tr></thead>
+          <tbody>${page.items.map(c => `
+            <tr><td class="mono muted">${esc(fmtServerMinute(c.detected_at))}</td><td>${esc(c.name)}</td>
+              <td class="mono muted">${esc(c.version || "Không rõ")}</td><td>${runLed(SOFTWARE_ACTIONS, c.action)}</td></tr>`).join("")}</tbody>
+        </table></div>
+        ${page.total > page.items.length ? `<p class="note-hint">Đang hiện ${page.items.length} thay đổi gần nhất. <a href="#/software/changes" data-changes-of="${esc(a.asset_tag)}">Xem tất cả</a></p>` : ""}
+      </details>`;
 }
 
 async function viewAssetDetail(id) {
   // Chỉ gọi những API mà tài khoản được phép: vai trò Nhân viên không xem được lịch sử và
   // hồ sơ kỹ thuật, và danh sách nhân viên / vị trí chỉ cần khi được cấp phát
-  const [a, inv, history, employees, locations] = await Promise.all([
+  const [a, inv, history, changes, employees, locations] = await Promise.all([
     api(`/assets/${id}`),
     seesAll() ? api(`/assets/${id}/inventory`) : null,
     seesAll() ? api(`/assets/${id}/history`) : null,
+    seesAll() ? api(`/software-changes?asset_id=${id}&limit=${ASSET_SOFTWARE_CHANGES}`) : null,
     can("asset.custody") ? api("/employees") : [],
     can("asset.custody") ? api("/locations") : [],
   ]);
@@ -729,7 +752,7 @@ async function viewAssetDetail(id) {
           </dl>
         </section>
         ${actions ? `<section class="panel"><h2>Thao tác</h2>${actions}</section>` : ""}
-        ${inventoryPanel(a, inv)}
+        ${inventoryPanel(a, inv, changes)}
         ${history ? `<section class="panel">
           <h2>Nhật ký lưu ký</h2>
           ${history.length ? `<ol class="log">${history.map(logItem).join("")}</ol>`
@@ -757,6 +780,10 @@ async function viewAssetDetail(id) {
 
   $app.querySelector("#print").onclick = () => window.print();
   bindSoftwareFilter($app);
+  // Hai lối sang trang Phần mềm, lọc sẵn theo mã tài sản này
+  const allChanges = $app.querySelector("[data-changes-of]"), violations = $app.querySelector("[data-violations-of]");
+  if (allChanges) allChanges.onclick = () => Object.assign(softwareView.changes, { q: allChanges.dataset.changesOf, action: "", offset: 0 });
+  if (violations) violations.onclick = () => Object.assign(softwareView.violations, { q: violations.dataset.violationsOf, offset: 0 });
   $app.querySelectorAll("form[data-action]").forEach(form => {
     form.onsubmit = async e => {
       e.preventDefault();
@@ -925,6 +952,7 @@ let authScreen = false;  // đang hiện màn đăng nhập hoặc đăng ký
 
 // Ghi nhận tài khoản đang đăng nhập và báo cho khung trang (core.js): menu hiện theo quyền của tài khoản này
 function setMe(user) {
+  if ((me && me.id) !== (user && user.id)) resetNotifications();  // thông báo của tài khoản trước không được lọt sang
   me = user;
   M.setUser(user);
 }
@@ -1001,6 +1029,7 @@ function viewAuth(mode, username = "", notice = "") {
         authScreen = false;
         document.getElementById("toast").hidden = true;  // bỏ thông báo lỗi đăng nhập còn sót
         refreshPendingCount();
+        refreshNotifications();
         M.refresh();  // vẽ trang theo location.hash đang có (không đổi lúc hiện màn đăng nhập)
       } else {
         const u = await api("/auth/register", {
@@ -3083,6 +3112,375 @@ async function viewScanDevice(id) {
   await load();
 }
 
+// ===================== Phần mềm: đang cài, được phép / bị cấm, máy vi phạm, lịch sử cài / gỡ =====================
+// Phân loại của một TÊN phần mềm (mọi phiên bản): khóa của API (SoftwarePolicyChoice trong schemas.py) → [màu đèn, nhãn]
+const SOFTWARE_POLICIES = {
+  banned: ["broken", "Bị cấm"],
+  allowed: ["ready", "Được phép"],
+  unclassified: ["archived", "Chưa phân loại"],
+};
+// Một dòng lịch sử: khóa của API (SOFTWARE_INSTALL / SOFTWARE_REMOVE trong models.py) → [màu đèn, nhãn]
+const SOFTWARE_ACTIONS = { install: ["ready", "Cài"], remove: ["archived", "Gỡ"] };
+const SOFTWARE_PAGE_SIZE = 50;
+const ASSET_SOFTWARE_CHANGES = 50;  // số dòng lịch sử hiện ngay ở trang tài sản
+// Những gì đang lọc ở từng thẻ, giữ lại khi đổi thẻ rồi quay về
+const softwareView = {
+  installed: { q: "", policy: "", offset: 0 },
+  policy: { q: "", policy: "", offset: 0 },
+  violations: { q: "", offset: 0 },
+  changes: { q: "", action: "", offset: 0 },
+};
+let softwareRequest = 0;
+const softwareAssetCell = asset => `<a class="tape" href="#/assets/${asset.id}">${esc(asset.asset_tag)}</a><div class="cell-sub">${esc(asset.name)}</div>`;
+
+// Bốn thẻ của trang Phần mềm. Mỗi thẻ: đường dẫn, nhãn, câu mô tả, ô tìm, ô lọc (nếu có), API, đầu bảng và cách vẽ một dòng.
+const SOFTWARE_TABS = {
+  installed: {
+    path: "software", label: "Đang cài",
+    about: "Phần mềm đang cài trên các tài sản, theo báo cáo của agent và kết quả quét sâu. Tên là tên máy tự báo; phân loại gắn với tên và áp cho mọi phiên bản.",
+    search: "Tìm theo tên phần mềm", filter: ["policy", "Mọi phân loại", SOFTWARE_POLICIES],
+    url: v => `/software?${v.policy ? `policy=${v.policy}` : ""}`,
+    head: ["Tên phần mềm", "Số máy", "Số phiên bản", "Phân loại", ""],
+    empty: v => v.q || v.policy ? "Không có phần mềm nào khớp điều kiện lọc." : "Chưa có máy nào báo phần mềm. Danh sách có dữ liệu sau lần báo cáo đầu tiên của agent hoặc lần quét sâu đầu tiên.",
+    row: (s, i, manage) => `
+      <td class="wrap sw-name">${esc(s.name)}</td>
+      <td class="mono">${s.machines}</td>
+      <td class="mono muted">${s.versions}</td>
+      <td>${runLed(SOFTWARE_POLICIES, s.policy)}${softwareWhoLink(s, i)}</td>
+      <td><div class="row-actions">${manage ? softwarePolicyButtons(s.policy, i) : ""}</div></td>`,
+  },
+  policy: {
+    path: "software/policy", label: "Được phép / bị cấm",
+    about: "Các tên phần mềm đã được phân loại. Tên bị cấm khai báo được trước khi có máy nào cài; tên chưa có ở đây là chưa phân loại.",
+    search: "Tìm theo tên phần mềm", filter: ["policy", "Bị cấm và được phép", { banned: SOFTWARE_POLICIES.banned, allowed: SOFTWARE_POLICIES.allowed }],
+    url: v => `/software-policies?${v.policy ? `policy=${v.policy}` : ""}`,
+    head: ["Tên phần mềm", "Phân loại", "Số máy đang cài", ""],
+    empty: v => v.q || v.policy ? "Không có tên nào khớp điều kiện lọc." : "Chưa có tên phần mềm nào được phân loại.",
+    row: (s, i, manage) => `
+      <td class="wrap sw-name">${esc(s.name)}</td>
+      <td>${runLed(SOFTWARE_POLICIES, s.policy)}${softwareWhoLink(s, i)}</td>
+      <td class="mono">${s.machines}</td>
+      <td><div class="row-actions">${manage ? softwarePolicyButtons(s.policy, i) : ""}</div></td>`,
+  },
+  violations: {
+    path: "software/violations", label: "Máy vi phạm",
+    about: "Tài sản đang cài phần mềm bị cấm, mỗi dòng một phần mềm trên một máy. Máy gỡ phần mềm đó, hoặc tên được bỏ cấm, thì dòng tự mất ở lần kiểm kê sau.",
+    search: "Tìm theo tên phần mềm, mã hoặc tên tài sản",
+    url: () => "/software-violations?",
+    head: ["Tài sản", "Đang giao cho", "Phần mềm bị cấm", "Phát hiện lúc", "Thấy máy gần nhất"],
+    empty: v => v.q ? "Không có máy vi phạm nào khớp ô tìm." : "Không có máy nào đang cài phần mềm bị cấm.",
+    summary: page => page.total ? `${page.machines} máy đang cài phần mềm bị cấm, tổng cộng ${page.total} lượt cài.` : "",
+    row: v => `
+      <td class="wrap sw-asset">${softwareAssetCell(v.asset)}</td>
+      <td class="wrap">${v.holder ? esc(v.holder) : `<span class="muted">Chưa giao</span>`}</td>
+      <td class="wrap sw-name">${esc(v.name)}<div class="cell-sub mono">${esc(v.version || "Không rõ phiên bản")}</div></td>
+      <td>${v.detected_at ? `<span class="mono muted">${esc(fmtServerMinute(v.detected_at))}</span>` : `<span class="muted">Có từ lần kiểm kê đầu</span>`}</td>
+      <td class="mono muted">${esc(fmtServerMinute(v.last_seen))}</td>`,
+  },
+  changes: {
+    path: "software/changes", label: "Lịch sử cài / gỡ",
+    about: "Phần mềm được cài thêm hoặc gỡ đi giữa hai lần kiểm kê liên tiếp của cùng một máy. Lần kiểm kê đầu tiên của máy không tính là cài; nâng phiên bản hiện thành một dòng gỡ và một dòng cài.",
+    search: "Tìm theo tên phần mềm, mã hoặc tên tài sản", filter: ["action", "Cài và gỡ", SOFTWARE_ACTIONS],
+    url: v => `/software-changes?${v.action ? `action=${v.action}` : ""}`,
+    head: ["Phát hiện lúc", "Tài sản", "Phần mềm", "Phiên bản", "Thay đổi"],
+    empty: v => v.q || v.action ? "Không có thay đổi nào khớp điều kiện lọc." : "Chưa ghi nhận lần cài hay gỡ phần mềm nào.",
+    row: c => `
+      <td class="mono muted">${esc(fmtServerMinute(c.detected_at))}</td>
+      <td class="wrap sw-asset">${softwareAssetCell(c.asset)}</td>
+      <td class="wrap sw-name">${esc(c.name)}</td>
+      <td class="mono muted">${esc(c.version || "Không rõ")}</td>
+      <td>${runLed(SOFTWARE_ACTIONS, c.action)}</td>`,
+  },
+};
+
+// Dưới đèn "Bị cấm" của một tên đang có máy cài: lối sang thẻ Máy vi phạm, lọc sẵn theo tên đó
+const softwareWhoLink = (s, i) => s.policy === "banned" && s.machines
+  ? `<div class="cell-sub"><a href="#/software/violations" data-who="${i}">Xem máy vi phạm</a></div>` : "";
+
+// Nút đổi phân loại của một dòng: chỉ hiện hai lựa chọn khác với phân loại đang có
+function softwarePolicyButtons(current, i) {
+  const labels = { banned: "Cấm", allowed: "Cho phép", unclassified: "Bỏ phân loại" };
+  return Object.keys(labels).filter(key => key !== current)
+    .map(key => `<button class="btn btn-sm" data-set="${key}" data-i="${i}">${labels[key]}</button>`).join("");
+}
+
+// Phân loại một tên phần mềm rồi báo kết quả. Trả về true khi đã lưu.
+async function setSoftwarePolicy(name, policy, machines, form) {
+  if (policy === "banned" && machines &&
+      !confirm(`Cấm "${name}"? Phần mềm này đang cài trên ${machines} máy; những người quản lý danh sách sẽ nhận thông báo.`)) return false;
+  try {
+    const out = await api("/software-policies", { method: "PUT", body: { name, policy } });
+    toast({
+      banned: `Đã cấm ${out.name}` + (out.machines ? `. Đang cài trên ${out.machines} máy.` : ""),
+      allowed: `Đã cho phép ${out.name}`,
+      unclassified: `Đã bỏ phân loại ${out.name}`,
+    }[policy]);
+    refreshNotifications();
+    return true;
+  } catch (err) {
+    if (form) showFormError(form, err); else showError(err);
+    return false;
+  }
+}
+
+async function viewSoftware(tab) {
+  const box = $app, cfg = SOFTWARE_TABS[tab], view = softwareView[tab];
+  const manage = can("software.policy.manage");
+  let page = null;
+  const [field, all, options] = cfg.filter || [];
+  box.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Phần mềm</h1>
+        <p class="subtitle">${cfg.about}</p>
+      </div>
+    </div>
+    <nav class="tabs-line" aria-label="Các danh sách phần mềm">
+      ${Object.entries(SOFTWARE_TABS).map(([key, t]) => `<a href="#/${t.path}" class="${key === tab ? "active" : ""}" ${key === tab ? 'aria-current="page"' : ""}>${t.label}</a>`).join("")}
+    </nav>
+    ${tab === "policy" && manage ? `
+    <form id="policy-add" class="panel inline-form policy-add" novalidate autocomplete="off">
+      <label for="p-name"><span>Tên phần mềm <span class="req">*</span></span>
+        <input id="p-name" name="name" maxlength="255" spellcheck="false" placeholder="Đúng tên máy báo về, ví dụ uTorrent">
+        <small class="field-hint">So không phân biệt hoa thường và áp cho mọi phiên bản. Tên đã phân loại thì đổi phân loại của nó.</small>
+      </label>
+      <label for="p-policy" class="policy-choice"><span>Phân loại</span>
+        <select id="p-policy" name="policy">
+          <option value="banned">${SOFTWARE_POLICIES.banned[1]}</option>
+          <option value="allowed">${SOFTWARE_POLICIES.allowed[1]}</option>
+        </select>
+      </label>
+      <button class="btn btn-primary">Lưu phân loại</button>
+    </form>` : ""}
+    <section class="panel table-panel">
+      <form id="software-filter" class="toolbar" role="search">
+        <label class="search">${icon("search")}
+          <input name="q" placeholder="${cfg.search}" value="${esc(view.q)}" aria-label="${cfg.search}" autocomplete="off">
+        </label>
+        ${cfg.filter ? `<select name="pick" class="software-pick" aria-label="Lọc">
+          <option value="">${all}</option>
+          ${Object.entries(options).map(([key, [, label]]) => `<option value="${key}" ${view[field] === key ? "selected" : ""}>${label}</option>`).join("")}
+        </select>` : ""}
+      </form>
+      <div id="software-body"><div class="empty">Đang tải…</div></div>
+    </section>`;
+
+  const draw = () => {
+    const pages = Math.max(1, Math.ceil(page.total / SOFTWARE_PAGE_SIZE));
+    const current = Math.floor(view.offset / SOFTWARE_PAGE_SIZE) + 1;
+    const summary = cfg.summary ? cfg.summary(page) : "";
+    box.querySelector("#software-body").innerHTML = `
+      ${summary ? `<p class="table-note">${esc(summary)}</p>` : ""}
+      <div class="table-scroll"><table class="software-list sw-${tab}">
+        <thead><tr>${cfg.head.map(h => `<th>${h}</th>`).join("")}</tr></thead>
+        <tbody>${page.items.map((item, i) => `<tr>${cfg.row(item, i, manage)}</tr>`).join("") || emptyRow(cfg.head.length, cfg.empty(view))}</tbody>
+      </table></div>
+      ${page.total ? `<div class="table-foot">
+        <span>Hiển thị ${view.offset + 1}-${view.offset + page.items.length} trong ${page.total}</span>
+        ${page.total > SOFTWARE_PAGE_SIZE ? `<div class="pager">
+          <button class="btn btn-sm" data-turn="-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+          <span>Trang ${current}/${pages}</span>
+          <button class="btn btn-sm" data-turn="1" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+        </div>` : ""}
+      </div>` : ""}`;
+  };
+  const refresh = async () => {
+    const mine = ++softwareRequest;
+    const got = await api(`${cfg.url(view)}&q=${encodeURIComponent(view.q)}&limit=${SOFTWARE_PAGE_SIZE}&offset=${view.offset}`);
+    if (mine !== softwareRequest || $app !== box || !box.isConnected) return;
+    if (!got.items.length && view.offset > 0) {  // trang đang xem không còn dòng nào
+      view.offset = 0;
+      return refresh();
+    }
+    page = got;
+    draw();
+  };
+  const reload = () => refresh().catch(showError);
+
+  const form = box.querySelector("#software-filter");
+  let timer;
+  const apply = () => {
+    view.q = form.q.value.trim();
+    if (field) view[field] = form.pick.value;
+    view.offset = 0;
+    reload();
+  };
+  form.onsubmit = e => { e.preventDefault(); clearTimeout(timer); apply(); };
+  form.q.oninput = () => { clearTimeout(timer); timer = setTimeout(apply, 300); };
+  if (field) form.pick.onchange = apply;
+
+  box.querySelector("#software-body").onclick = async e => {
+    const turn = e.target.closest("[data-turn]"), set = e.target.closest("[data-set]"), who = e.target.closest("[data-who]");
+    if (turn) {
+      view.offset = Math.max(0, view.offset + Number(turn.dataset.turn) * SOFTWARE_PAGE_SIZE);
+      reload();
+    } else if (set && page) {
+      const item = page.items[Number(set.dataset.i)];
+      if (item && await setSoftwarePolicy(item.name, set.dataset.set, item.machines)) reload();
+    } else if (who && page) {  // sang thẻ Máy vi phạm, lọc sẵn theo tên phần mềm này
+      const item = page.items[Number(who.dataset.who)];
+      if (item) Object.assign(softwareView.violations, { q: item.name, offset: 0 });
+    }
+  };
+
+  const add = box.querySelector("#policy-add");
+  if (add) {
+    watchFieldErrors(add);
+    add.onsubmit = async e => {
+      e.preventDefault();
+      if (!checkFields(add, [{ name: "name", label: "tên phần mềm", required: true }])) return;
+      const name = add.name.value.trim();
+      // Số máy đang cài chưa biết ở đây: hỏi máy chủ trước để câu xác nhận nói đúng
+      let machines = 0;
+      if (add.policy.value === "banned") {
+        try {
+          const found = await api(`/software?q=${encodeURIComponent(name)}&limit=200`);
+          machines = (found.items.find(s => s.name.toLowerCase() === name.toLowerCase()) || { machines: 0 }).machines;
+        } catch (err) { showError(err); return; }
+      }
+      if (await setSoftwarePolicy(name, add.policy.value, machines, add)) {
+        add.reset();
+        reload();
+      }
+    };
+  }
+  await refresh();
+}
+
+// ===================== Thông báo =====================
+// Loại thông báo (hằng NOTIFY_* trong models.py) → [màu của chấm, tiêu đề ngắn]. Câu đầy đủ do máy chủ viết.
+const NOTIFY_KINDS = {
+  software_banned_found: ["bad", "Máy có phần mềm bị cấm"],
+  software_banned_marked: ["warn", "Phần mềm vừa bị cấm"],
+};
+const NOTIFY_PAGE_SIZE = 20;
+const NOTIFY_POLL_MS = 60000;  // nhịp hỏi lại số thông báo chưa đọc
+const notifyView = { unread: false, offset: 0 };
+let notifySeen = "";  // nội dung lần hỏi gần nhất, để chỉ vẽ lại thanh trên khi có gì đổi
+
+const notifyKind = n => NOTIFY_KINDS[n.kind] || ["mute", "Thông báo"];
+// Nơi một thông báo dẫn tới. Đường dẫn chỉ ghép từ id là số và các đường dẫn cố định, không lấy chuỗi nào của máy chủ.
+function notifyHref(n) {
+  if (n.asset) return `#/assets/${Number(n.asset.id)}`;
+  return n.kind === "software_banned_marked" && can("asset.view_all") ? "#/software/violations" : "#/notifications";
+}
+
+function resetNotifications() {
+  notifySeen = "";
+  M.counts.notifications = 0;
+  M.notify = { unread: 0, items: [] };
+}
+
+// Lấy 5 thông báo mới nhất và số chưa đọc cho cái chuông ở thanh trên và mục menu Thông báo. Gọi lúc đăng nhập,
+// mỗi lần mở một màn và theo nhịp NOTIFY_POLL_MS. Dùng fetch thẳng chứ không qua api(): một lần hỏi nền bị 401
+// không được tự bật màn đăng nhập đè lên form người dùng đang nhập dở; lỗi nào cũng bỏ qua, nhịp sau hỏi lại.
+async function refreshNotifications() {
+  const user = me;
+  if (!user) return;
+  let page;
+  try {
+    const res = await fetch("/api/notifications?limit=5");
+    if (!res.ok) return;
+    page = await res.json();
+  } catch { return; }
+  if (me !== user) return;  // đã đăng xuất hoặc đổi tài khoản trong lúc chờ
+  const seen = JSON.stringify(page);
+  if (seen === notifySeen) return;
+  notifySeen = seen;
+  M.counts.notifications = page.unread;
+  M.notify = {
+    unread: page.unread,
+    items: page.items.map(n => ({
+      id: n.id, title: notifyKind(n)[1], tone: notifyKind(n)[0], body: n.message,
+      at: fmtServerMinute(n.created_at), href: notifyHref(n), read: n.read,
+    })),
+  };
+  M.syncChrome();
+}
+
+// Đánh dấu đã đọc một thông báo vừa được bấm mở (ở cái chuông hoặc ở trang Thông báo). Không chặn việc chuyển trang.
+function openedNotification(id) {
+  api(`/notifications/${id}/read`, { method: "POST" }).then(refreshNotifications, () => {});
+}
+
+async function viewNotifications() {
+  const box = $app;
+  let page = null;
+  const item = n => {
+    const [tone, title] = notifyKind(n), href = notifyHref(n);
+    const link = n.asset ? `Mở tài sản ${esc(n.asset.asset_tag)}` : href === "#/software/violations" ? "Xem các máy vi phạm" : "";
+    return `
+      <li class="notice t-${tone} ${n.read ? "" : "unread"}">
+        <span class="mark" aria-hidden="true"></span>
+        <div class="notice-main">
+          <div class="notice-title">${esc(title)}${n.read ? "" : ` <span class="notice-new">Chưa đọc</span>`}</div>
+          <div class="notice-body">${esc(n.message)}</div>
+          <div class="notice-meta"><time class="mono">${esc(fmtServerMinute(n.created_at))}</time>${link ? ` · <a href="${href}" data-notif-id="${n.id}">${link}</a>` : ""}</div>
+        </div>
+        ${n.read ? "" : `<button class="btn btn-sm" data-read="${n.id}">Đánh dấu đã đọc</button>`}
+      </li>`;
+  };
+  const draw = () => {
+    const pages = Math.max(1, Math.ceil(page.total / NOTIFY_PAGE_SIZE));
+    const current = Math.floor(notifyView.offset / NOTIFY_PAGE_SIZE) + 1;
+    box.innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1>Thông báo</h1>
+          <p class="subtitle">${page.unread ? `${page.unread} thông báo chưa đọc.` : "Không có thông báo nào chưa đọc."}</p>
+        </div>
+        ${page.unread ? `<button class="btn" data-read-all>Đánh dấu tất cả đã đọc</button>` : ""}
+      </div>
+      <section class="panel table-panel">
+        <div class="toolbar">
+          <div class="tabs-line tabs-plain" role="group" aria-label="Lọc thông báo">
+            <button type="button" data-show="all" class="${notifyView.unread ? "" : "active"}">Tất cả</button>
+            <button type="button" data-show="unread" class="${notifyView.unread ? "active" : ""}">Chưa đọc${page.unread ? ` (${page.unread})` : ""}</button>
+          </div>
+        </div>
+        ${page.items.length ? `<ol class="notices">${page.items.map(item).join("")}</ol>`
+          : `<div class="empty">${notifyView.unread ? "Không có thông báo nào chưa đọc." : "Chưa có thông báo nào."}</div>`}
+        ${page.total > NOTIFY_PAGE_SIZE ? `<div class="table-foot">
+          <span>Hiển thị ${notifyView.offset + 1}-${notifyView.offset + page.items.length} trong ${page.total}</span>
+          <div class="pager">
+            <button class="btn btn-sm" data-turn="-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+            <span>Trang ${current}/${pages}</span>
+            <button class="btn btn-sm" data-turn="1" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+          </div>
+        </div>` : ""}
+      </section>`;
+  };
+  const refresh = async () => {
+    const got = await api(`/notifications?limit=${NOTIFY_PAGE_SIZE}&offset=${notifyView.offset}${notifyView.unread ? "&unread=true" : ""}`);
+    if ($app !== box || !box.isConnected) return;
+    if (!got.items.length && notifyView.offset > 0) {
+      notifyView.offset = 0;
+      return refresh();
+    }
+    page = got;
+    draw();
+  };
+  const reload = () => refresh().then(refreshNotifications).catch(showError);
+  box.onclick = async e => {
+    const show = e.target.closest("[data-show]"), turn = e.target.closest("[data-turn]"), read = e.target.closest("[data-read]");
+    try {
+      if (show) {
+        notifyView.unread = show.dataset.show === "unread";
+        notifyView.offset = 0;
+      } else if (turn) {
+        notifyView.offset = Math.max(0, notifyView.offset + Number(turn.dataset.turn) * NOTIFY_PAGE_SIZE);
+      } else if (read) {
+        await api(`/notifications/${Number(read.dataset.read)}/read`, { method: "POST" });
+      } else if (e.target.closest("[data-read-all]")) {
+        const out = await api("/notifications/read-all", { method: "POST" });
+        toast(`Đã đánh dấu ${out.marked} thông báo là đã đọc`);
+      } else return;
+    } catch (err) { showError(err); return; }
+    reload();
+  };
+  await refresh();
+}
+
 // ===================== Đăng ký màn thật với khung trang =====================
 // Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
 // Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
@@ -3107,6 +3505,11 @@ const routes = [
   ["discovery/credentials", () => viewScanCredentials(), "scan.credential.manage", "discovery/credentials", "Thông tin xác thực"],
   ["discovery/credentials/new", () => viewScanCredentialForm(null), "scan.credential.manage", "discovery/credentials", "Thêm thông tin xác thực"],
   ["discovery/credentials/:id", p => viewScanCredentialForm(Number(p.id)), "scan.credential.manage", "discovery/credentials", "Sửa thông tin xác thực"],
+  ["software", () => viewSoftware("installed"), "asset.view_all", "software", "Phần mềm"],
+  ["software/policy", () => viewSoftware("policy"), "asset.view_all", "software", "Phần mềm được phép / bị cấm"],
+  ["software/violations", () => viewSoftware("violations"), "asset.view_all", "software", "Máy vi phạm"],
+  ["software/changes", () => viewSoftware("changes"), "asset.view_all", "software", "Lịch sử cài / gỡ phần mềm"],
+  ["notifications", () => viewNotifications(), null, "notifications", "Thông báo"],
   ["users", () => viewUsers(), "user.manage", "users", "Tài khoản"],
   ["settings", () => viewSettings(), null, null, "Cài đặt"],
 ];
@@ -3115,6 +3518,7 @@ for (const [path, view, perm, nav, title] of routes) M.real(path, { view, perm, 
 // core.js đã vẽ khung và một ô #app trống; vẽ nội dung của màn thật vào đó
 M.hooks.open = async (def, params) => {
   const box = ($app = document.getElementById("app"));
+  refreshNotifications();
   try {
     await def.view(params);
   } catch (err) {
@@ -3134,11 +3538,15 @@ async function start() {
   }
   refreshPendingCount();
   M.refresh();
+  setInterval(() => { if (!document.hidden) refreshNotifications(); }, NOTIFY_POLL_MS);
 }
 
 document.addEventListener("click", e => {
   // Nút chọn giao diện nằm trong trang Cài đặt (vẽ lại mỗi lần mở) nên bắt sự kiện ở document
   const themeBtn = e.target.closest("[data-theme-btn]");
   if (themeBtn) M.setTheme(themeBtn.dataset.themeBtn);
+  // Một dòng thông báo vừa được bấm mở: ở cái chuông trên thanh trên (do core.js vẽ) hoặc ở trang Thông báo
+  const note = e.target.closest("[data-notif-id]");
+  if (note && me) openedNotification(Number(note.dataset.notifId));
 });
 start();

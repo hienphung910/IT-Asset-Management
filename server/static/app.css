@@ -444,6 +444,42 @@
   .date-in > .date-native { width: 38px; height: 38px; padding: 0; border: 0; }
   .date-in > .field-error { display: block; margin-top: 6px; }
 
+  /* ===================== Phần mềm ===================== */
+  .tabs-line { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .tabs-line a, .tabs-line button {
+    padding: 9px 14px; margin-bottom: -1px; font: 500 14px var(--font-body); color: var(--muted);
+    text-decoration: none; background: none; border: none; border-bottom: 2px solid transparent; cursor: pointer;
+  }
+  .tabs-line a:hover, .tabs-line button:hover { color: var(--ink); }
+  .tabs-line .active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+  .toolbar .tabs-plain { border-bottom: none; }
+  .toolbar .tabs-plain button { padding: 6px 12px; margin-bottom: 0; }
+  .toolbar select.software-pick { width: auto; min-width: 200px; }
+  .policy-add .policy-choice { flex: none; width: 180px; min-width: 0; }
+  .table-note { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); color: var(--muted); }
+  table.software-list td { vertical-align: top; }
+  table.software-list td.sw-name { min-width: 220px; overflow-wrap: anywhere; font-weight: 500; }
+  table.software-list td.sw-asset { min-width: 200px; }
+  table.software-list .cell-sub a { color: inherit; }
+  .software td .led { margin-left: 8px; }
+  .warn a { color: inherit; }
+
+  /* ===================== Thông báo ===================== */
+  .notices { list-style: none; margin: 0; padding: 0; }
+  .notice {
+    display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 12px; align-items: start;
+    padding: 14px 16px; border-bottom: 1px solid var(--line);
+  }
+  .notice:last-child { border-bottom: none; }
+  .notice.unread { background: color-mix(in srgb, var(--tape) 10%, transparent); }
+  .notice .mark { width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; border: 1.5px solid var(--line-strong); }
+  .notice.unread .mark { border-color: var(--c, var(--muted)); background: var(--c, var(--muted)); }
+  .notice-title { font-weight: 500; }
+  .notice.unread .notice-title { font-weight: 600; }
+  .notice-new { margin-left: 6px; font: 600 11px var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .notice-body { margin-top: 2px; overflow-wrap: anywhere; }
+  .notice-meta { margin-top: 4px; font-size: 12px; color: var(--muted); }
+
   /* ===================== Màn hình nhỏ ===================== */
   @media (max-width: 1000px) {
     .detail-grid { grid-template-columns: 1fr; }
