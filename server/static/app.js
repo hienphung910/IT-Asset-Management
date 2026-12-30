@@ -627,8 +627,8 @@ function machineInfo(m, hw) {
 
 // Bảng phần mềm đã cài, có ô lọc theo tên. Chèn vào trang xong thì gọi bindSoftwareFilter.
 // collapsed: gói trong một mục thu gọn (hồ sơ kỹ thuật của tài sản đã dài sẵn).
-function softwareList(software, collapsed = false) {
-  if (!software.length) return `<p class="note-hint">Agent chưa báo phần mềm nào.</p>`;
+function softwareList(software, collapsed = false, empty = "Agent chưa báo phần mềm nào.") {
+  if (!software.length) return `<p class="note-hint">${esc(empty)}</p>`;
   const title = `Phần mềm đã cài (${software.length})`;
   const body = `
         <input type="search" class="sw-filter" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm">
@@ -652,27 +652,41 @@ function bindSoftwareFilter(root) {
   });
 }
 
-// Hồ sơ kỹ thuật do agent báo cáo (CPU, RAM, ổ đĩa, mạng, phần mềm).
+// Hồ sơ kỹ thuật do agent báo cáo hoặc do quét mạng ghi (CPU, RAM, ổ đĩa, mạng, phần mềm), kèm
+// câu nói rõ dữ liệu đến từ nguồn nào. Tài sản gắn cả hai nguồn thì dữ liệu là của agent (agent
+// thắng quét mạng); quét mạng khi đó chỉ cập nhật thời điểm thấy máy.
 // inv = null: tài khoản không được xem (vai trò Nhân viên) nên không vẽ gì.
 function inventoryPanel(a, inv) {
   if (!inv) return "";
+  const dev = inv.scan_device;
+  const devLink = dev ? `<a class="mono" href="#/discovery/devices/${dev.id}">${esc(dev.hostname || dev.ip_address || "số " + dev.id)}</a>` : "";
+  const devHow = dev && MATCHED_BY[dev.matched_by] ? ` · ${MATCHED_BY[dev.matched_by]}` : "";
   if (!inv.last_seen) {
     return `<section class="panel"><h2>Hồ sơ kỹ thuật</h2>
-      <p class="note-hint">Chưa có dữ liệu: chưa có agent nào báo cáo cho tài sản này.</p></section>`;
+      <p class="note-hint">${dev
+        ? `Chưa có dữ liệu. Tài sản đang gắn với thiết bị quét ${devLink}${devHow}, nhưng quét mạng chưa ghi được gì cho tài sản này.`
+        : "Chưa có dữ liệu: chưa có agent nào báo cáo và chưa có lần quét mạng nào ghi cho tài sản này."}</p></section>`;
   }
   const hw = inv.hardware || {};
+  const seenBy = dev && dev.last_seen ? `, quét mạng thấy gần nhất lúc ${esc(fmtDate(dev.last_seen))}` : "";
   const source = inv.agent
     ? `Agent trên máy ${esc(inv.agent.hostname || "số " + inv.agent.id)} báo cáo lúc ${esc(fmtDate(inv.last_seen))}${MATCHED_BY[inv.agent.matched_by] ? ` · ${MATCHED_BY[inv.agent.matched_by]}` : ""}`
-    : `Báo cáo cuối lúc ${esc(fmtDate(inv.last_seen))}. Hiện không còn agent nào báo cáo cho tài sản này.`;
+      + (dev ? `<br>Tài sản còn gắn với thiết bị quét ${devLink}${devHow}${seenBy}. Có agent thì hồ sơ dưới đây lấy theo agent; quét mạng chỉ cập nhật thời điểm thấy máy.` : "")
+    : dev
+      ? `Nguồn: quét mạng, thiết bị ${devLink}${devHow}. Thấy gần nhất lúc ${esc(fmtDate(inv.last_seen))}.`
+      : `Báo cáo cuối lúc ${esc(fmtDate(inv.last_seen))}. Hiện không còn agent nào báo cáo cho tài sản này.`;
+  // Tài sản mới chỉ được quét nông: quét mạng chỉ ghi thời điểm thấy máy
+  const bare = !inv.agent && dev && !inv.hardware && !inv.hostname;
   return `
     <section class="panel panel-gap">
       <div>
         <h2>Hồ sơ kỹ thuật</h2>
         <p class="note-hint">${source}</p>
       </div>
+      ${bare ? `<p class="note-hint">Máy này chưa quét sâu được nên mới chỉ biết thời điểm thấy máy trên mạng. Cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên.</p>` : `
       ${machineInfo(inv, hw)}
-      ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể agent đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
-      ${softwareList(inv.software, true)}
+      ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể ${inv.agent || !dev ? "agent" : "thiết bị quét"} đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
+      ${softwareList(inv.software, true, inv.agent || !dev ? "Agent chưa báo phần mềm nào." : "Quét mạng chưa thu được danh sách phần mềm của máy này.")}`}
     </section>`;
 }
 
@@ -2647,6 +2661,13 @@ async function viewScanRun(id) {
     return r.ssh_key_approved ? `<div class="cell-sub">Khóa máy chủ SSH đã duyệt: <span class="mono">${esc(r.ssh_key_approved)}</span></div>` : "";
   };
 
+  // Dòng phụ dưới tên máy: tài sản thiết bị đang gắn, hoặc "chờ xác nhận" (trạng thái hiện tại)
+  const seesDevices = can("asset.view_all");
+  const assetLine = r => r.asset
+    ? `Tài sản <a class="tape" href="#/assets/${r.asset.id}" title="${esc(r.asset.name)}">${esc(r.asset.asset_tag)}</a>`
+    : r.link_state === "linked" ? "Đã gắn với một tài sản"
+    : seesDevices ? `<a href="#/discovery/devices/${r.device.id}">Chờ xác nhận</a>` : "Chờ xác nhận";
+
   const draw = () => {
     const c = run.counts;
     const live = runIsLive(run);
@@ -2689,13 +2710,14 @@ async function viewScanRun(id) {
         <div class="toolbar"><h2>Kết quả từng máy (${run.results.length})</h2>
           ${pending ? `<span class="warn">${pending} máy có khóa máy chủ SSH chờ duyệt</span>` : ""}</div>
         <div class="table-scroll"><table class="run-results">
-          <thead><tr><th>IP / MAC</th><th>Tên máy</th><th>Loại</th><th class="wrap">Mức quét / giao thức</th><th>Lý do / ghi chú</th></tr></thead>
+          <thead><tr><th>IP / MAC</th><th class="wrap">Tên máy / tài sản</th><th>Loại</th><th class="wrap">Mức quét / giao thức</th><th>Lý do / ghi chú</th></tr></thead>
           <tbody id="result-rows">
             ${run.results.map(r => `
               <tr>
                 <td><span class="mono">${esc(r.ip_address)}</span>
                   <div class="cell-sub mono">${r.device.mac_address ? esc(r.device.mac_address) : "Chưa rõ MAC"}</div></td>
-                <td class="wrap run-host">${r.device.hostname ? esc(r.device.hostname) : `<span class="muted">Chưa rõ</span>`}</td>
+                <td class="wrap run-host">${r.device.hostname ? esc(r.device.hostname) : `<span class="muted">Chưa rõ</span>`}
+                  <div class="cell-sub run-asset">${assetLine(r)}</div></td>
                 <td>${esc(SCAN_DEVICE_TYPES[r.device.device_type] || r.device.device_type)}</td>
                 <td>${runLed(RUN_OUTCOMES, r.outcome)}
                   ${r.protocol ? `<div class="cell-sub">qua ${esc(SCAN_PROTOCOLS[r.protocol] || r.protocol)}</div>` : ""}</td>
@@ -2703,7 +2725,7 @@ async function viewScanRun(id) {
               </tr>`).join("") || emptyRow(5, live ? "Chưa có máy nào trả lời. Kết quả hiện dần khi phiên chạy." : "Không có máy nào trả lời trong phiên này.")}
           </tbody>
         </table></div>
-        <p class="table-foot">Chỉ máy có trả lời mới có dòng ở đây. Khóa máy chủ SSH hiện theo trạng thái hiện tại của thiết bị: máy chưa có khóa đã duyệt thì không nhận thông tin xác thực SSH nào.</p>
+        <p class="table-foot">Chỉ máy có trả lời mới có dòng ở đây. Khóa máy chủ SSH và tài sản đã gắn hiện theo trạng thái hiện tại của thiết bị: máy chưa có khóa đã duyệt thì không nhận thông tin xác thực SSH nào.</p>
       </section>`;
 
     if (!manage) return;
