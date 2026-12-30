@@ -694,6 +694,41 @@ class IsolationTests(MergeTestCase):
         self.assertIn("đang gắn với thiết bị quét khác", self.reason(self.device_at(2)))
         self.assertEqual(self.link(winner).asset_id, asset.id)
 
+    def test_manual_unlink_holds_the_device_until_a_person_links_it(self):
+        """Sau khi một NGƯỜI bỏ gắn, phiên quét không tự gắn lại và không viết lại câu lý do; lần gắn
+        kế tiếp (xóa dòng pending) làm hết giữ."""
+        sn = serial()
+        asset = self.make_asset(serial_number=sn)
+        self.deep_host(1, mac=rand_mac(), serial_number=sn, os_name="Ubuntu 24.04")
+        self.scan(1)
+        device = self.assert_linked(1, asset, "serial")
+        reason = scan_merge.unlinked_by("Người Thử", asset.asset_tag)
+        scan_merge.detach(self.db, scan_merge.link_of(self.db, device.id), reason)
+        self.db.commit()
+
+        self.scan(1)
+        self.assert_pending(1, reason)
+        self.assertTrue(scan_merge.is_held(self.db, device.id))
+
+        # Câu lý do thường (không có đuôi giữ) thì phiên sau so khớp lại như cũ
+        scan_merge.set_pending(self.db, device.id, "Một câu lý do khác.")
+        self.db.commit()
+        self.assertFalse(scan_merge.is_held(self.db, device.id))
+        self.scan(1)
+        self.assert_linked(1, asset, "serial")
+
+    def test_hold_marker_survives_the_length_limit(self):
+        reason = scan_merge.unlinked_by("Tên Rất Dài " * 60, "TS-" + "9" * 47)
+        self.assertEqual(len(reason), 500)
+        self.assertTrue(reason.endswith(scan_merge.HELD))
+        device = ScanDevice(device_type="unknown")
+        self.db.add(device)
+        self.db.flush()
+        scan_merge.set_pending(self.db, device.id, reason)
+        self.db.commit()
+        self.assertEqual(self.reason(device), reason)  # set_pending không cắt mất đuôi
+        self.assertTrue(scan_merge.is_held(self.db, device.id))
+
     def test_every_device_has_exactly_one_of_link_and_pending(self):
         devices = self.fresh().scalar(select(func.count()).select_from(ScanDevice))
         links = self.db.scalar(select(func.count()).select_from(ScanDeviceLink))

@@ -405,6 +405,16 @@ class AgentOut(OutModel):
     software_count: int | None  # trống với báo cáo gửi trước khi có trường này
 
 
+class ScanDeviceSource(BaseModel):
+    """Thiết bị quét đang gắn với một tài sản, đủ để trang tài sản nói dữ liệu đến từ đâu."""
+    id: int
+    hostname: str | None
+    ip_address: str | None        # địa chỉ của kết quả gần nhất
+    matched_by: str               # serial / bios_uuid / mac / hostname / manual / created
+    outcome: str | None           # mức quét gần nhất: deep / shallow / error
+    last_seen: datetime | None    # thời điểm của kết quả gần nhất
+
+
 class AgentBrief(OutModel):
     id: int
     hostname: str | None
@@ -952,6 +962,100 @@ class ScanSshKeyApproveIn(InModel):
 class ScanSshKeyOut(BaseModel):
     device_id: int
     fingerprint: str
+
+
+# ---------- Thiết bị quét và tài sản (NV-1.1.3 đợt 2, NV-1.3.1) ----------
+
+ScanDeviceState = Literal["pending", "linked"]
+
+
+class ScanDeviceOut(BaseModel):
+    """Một thiết bị do quét mạng phát hiện. IP, mức quét và thời điểm thấy lấy từ kết quả gần
+    nhất (scan_result), không lưu ở thiết bị. Không có khóa máy chủ SSH ở đây."""
+    id: int
+    mac_address: str | None
+    hostname: str | None
+    device_type: str
+    ip_address: str | None
+    outcome: Literal["deep", "shallow", "error"] | None
+    protocol: str | None
+    last_seen: datetime | None
+    last_run_id: int | None       # phiên có kết quả gần nhất (giao diện chỉ vẽ liên kết khi có scan.view)
+    has_deep_data: bool           # đã từng quét sâu được: có dữ liệu để tạo tài sản đầy đủ
+    state: ScanDeviceState
+    pending_reason: str | None    # vì sao chưa gắn (khi state = pending)
+    asset: AssetRef | None        # tài sản đã gắn (khi state = linked)
+    matched_by: str | None        # serial / bios_uuid / mac / hostname / manual / created
+
+
+class ScanDeviceCounts(BaseModel):
+    pending: int = 0
+    linked: int = 0
+
+
+class ScanDevicePage(BaseModel):
+    items: list[ScanDeviceOut]
+    total: int                    # số thiết bị khớp bộ lọc đang dùng
+    counts: ScanDeviceCounts      # số thiết bị ở từng trạng thái, không tính bộ lọc
+
+
+class ScanDeviceDiskOut(OutModel):
+    name: str | None
+    model: str | None
+    serial: str | None
+    size_gb: float | None
+    kind: str | None
+
+
+class ScanDeviceNicOut(BaseModel):
+    name: str | None
+    mac: str | None
+    ipv4: list[str]
+
+
+class ScanDeviceSeenOut(BaseModel):
+    """Một lần một phiên quét thấy thiết bị. Câu lý do của kết quả không nằm ở đây: nó nêu tên các
+    bộ thông tin xác thực đã thử, thuộc quyền scan.view (xem ở trang phiên quét)."""
+    run_id: int
+    ip_address: str
+    outcome: Literal["deep", "shallow", "error"]
+    protocol: str | None
+    scanned_at: datetime
+
+
+class ScanDeviceDetailOut(ScanDeviceOut):
+    """Thiết bị kèm dữ liệu quét sâu đã lưu (trống khi chưa quét sâu lần nào) và các lần thấy gần
+    nhất. Phần mềm có thể tới hàng nghìn dòng nên lấy theo trang ở route riêng."""
+    first_seen: datetime | None
+    serial_number: str | None
+    bios_uuid: str | None
+    manufacturer: str | None
+    model: str | None
+    bios_version: str | None
+    os_name: str | None
+    os_version: str | None
+    kernel: str | None
+    cpu_model: str | None
+    cpu_cores: int | None
+    cpu_threads: int | None
+    memory_mb: int | None
+    disks: list[ScanDeviceDiskOut]
+    nics: list[ScanDeviceNicOut]
+    software_count: int
+    seen: list[ScanDeviceSeenOut]
+    seen_total: int
+
+
+class ScanDeviceSoftwarePage(BaseModel):
+    items: list[SoftwareOut]
+    total: int
+
+
+class ScanDeviceLinkedAsset(BaseModel):
+    """Một tài sản đang gắn thiết bị quét: để hộp chọn tài sản biết tài sản nào không chọn được."""
+    asset_id: int
+    device_id: int
+    device_name: str
 
 
 class ScanCredentialTestIn(InModel):

@@ -217,7 +217,7 @@ class CustodyLog(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"), index=True)
-    # create / update / checkout / checkin / status / agent_link / agent_unlink
+    # create / update / checkout / checkin / status / agent_link / agent_unlink / scan_link / scan_unlink
     action: Mapped[str] = mapped_column(String(20))
     from_status: Mapped[str | None] = mapped_column(String(20))
     to_status: Mapped[str | None] = mapped_column(String(20))

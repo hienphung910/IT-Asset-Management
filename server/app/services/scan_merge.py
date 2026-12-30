@@ -1,7 +1,7 @@
 """Gắn thiết bị quét với tài sản và ghi dữ liệu quét vào tài sản (NV-1.1.3, đợt 2; NV-1.3.1).
 
 `merge` chạy cho từng kết quả của một phiên quét, ngay sau `scan_results.store` và trong cùng
-transaction. Các hàm còn lại là phần dùng chung với ba thao tác bằng tay ở routes/scan_runs.py.
+transaction. Các hàm còn lại là phần dùng chung với ba thao tác bằng tay ở routes/scan_devices.py.
 Không hàm nào ở đây tự commit.
 
 Bất biến: mỗi thiết bị có đúng một trong hai dòng scan_device_link / scan_device_pending. Hai dòng
@@ -58,6 +58,13 @@ NO_MAC = ("Máy này chưa quét sâu được và chưa biết địa chỉ MAC
 SHALLOW_NO_MATCH = ("Không tài sản nào có địa chỉ MAC của máy này. Máy chưa quét sâu được nên chỉ so "
                     "được địa chỉ MAC.")
 CHANGED = "Tài sản khớp vừa thay đổi trong lúc so khớp. Phiên quét sau sẽ so khớp lại."
+# Đuôi cố định của câu lý do sau khi một NGƯỜI bấm bỏ gắn. Thiết bị có câu lý do kết thúc bằng
+# đuôi này không được phiên quét tự gắn lại: nếu không, phiên kế tiếp sẽ gắn nó vào đúng tài sản
+# người đó vừa gỡ. Hết hiệu lực khi người gắn bằng tay hoặc tạo tài sản (dòng pending bị xóa).
+# Không có cột riêng cho trạng thái này (đợt 2 không thêm bảng, không thêm cột), nên câu lý do
+# người dùng đọc được cũng chính là trạng thái: muốn bỏ quy tắc này thì bỏ lần gọi `is_held`
+# trong `merge`.
+HELD = " Thiết bị này không tự gắn lại; gắn bằng tay khi đã rõ đây là máy nào."
 
 
 # ----- Dòng link / pending và khóa -----
@@ -81,6 +88,19 @@ def set_pending(db: Session, device_id: int, reason: str) -> None:
         db.add(ScanDevicePending(device_id=device_id, reason=reason))
     elif row.reason != reason:
         row.reason = reason
+
+
+def unlinked_by(actor_name: str, asset_tag: str) -> str:
+    """Câu lý do sau khi một người bỏ gắn bằng tay. Phần đầu được cắt trước, để đuôi HELD không
+    bao giờ bị `set_pending` cắt mất."""
+    head = f"{actor_name} đã bỏ gắn khỏi tài sản {asset_tag}."
+    return scan_results.cut(head, scan_results.MESSAGE_MAX - len(HELD)) + HELD
+
+
+def is_held(db: Session, device_id: int) -> bool:
+    """Thiết bị đang chờ vì một người đã bỏ gắn bằng tay: không tự gắn lại."""
+    pending = pending_of(db, device_id)
+    return pending is not None and pending.reason.endswith(HELD)
 
 
 def lock_asset(db: Session, asset_id: int) -> Asset | None:
@@ -141,14 +161,20 @@ def has_agent(db: Session, asset_id: int) -> bool:
     return db.scalar(select(Agent.id).where(Agent.asset_id == asset_id)) is not None
 
 
-def other_device_reason(db: Session, device_id: int, asset: Asset, label: str) -> str | None:
-    """Câu lý do khi tài sản đang gắn một thiết bị quét KHÁC; None khi còn trống."""
-    other = db.execute(select(ScanDeviceLink).where(ScanDeviceLink.asset_id == asset.id,
+def other_device(db: Session, device_id: int, asset_id: int) -> ScanDevice | None:
+    """Thiết bị quét KHÁC đang gắn với tài sản này, đọc thẳng từ database; None khi còn trống."""
+    other = db.execute(select(ScanDeviceLink).where(ScanDeviceLink.asset_id == asset_id,
                                                     ScanDeviceLink.device_id != device_id)
                        .execution_options(populate_existing=True)).scalar_one_or_none()
+    return db.get(ScanDevice, other.device_id) if other is not None else None
+
+
+def other_device_reason(db: Session, device_id: int, asset: Asset, label: str) -> str | None:
+    """Câu lý do khi tài sản đang gắn một thiết bị quét KHÁC; None khi còn trống."""
+    other = other_device(db, device_id, asset.id)
     if other is None:
         return None
-    name = device_name(db, db.get(ScanDevice, other.device_id))
+    name = device_name(db, other)
     return (
         f"Khớp tài sản {asset.asset_tag} theo {label}, nhưng tài sản này đang gắn với thiết bị quét "
         f"khác ({name}). Nếu đây là cùng một máy thì bỏ gắn thiết bị quét đó trước."
@@ -170,6 +196,22 @@ def apply_stored(db: Session, device: ScanDevice, asset: Asset) -> None:
     # để xóa asset_software
     software = report.pop("software") or None
     inventory.apply_scan(db, asset, report, software=software, seen=latest.scanned_at)
+
+
+def links_of(db: Session, device_ids) -> dict[int, tuple[ScanDeviceLink, Asset]]:
+    """Dòng gắn và tài sản của nhiều thiết bị trong một câu truy vấn (cho các API đọc)."""
+    ids = list(device_ids)
+    if not ids:
+        return {}
+    rows = db.execute(select(ScanDeviceLink, Asset).join(Asset, Asset.id == ScanDeviceLink.asset_id)
+                      .where(ScanDeviceLink.device_id.in_(ids))
+                      .execution_options(populate_existing=True))
+    return {link.device_id: (link, asset) for link, asset in rows}
+
+
+def has_deep_data(device: ScanDevice) -> bool:
+    """Thiết bị đã từng quét sâu được (cùng điều kiện với `scan_results.deep_report`)."""
+    return device.identity is not None or device.os is not None or device.compute is not None
 
 
 # ----- So khớp và ghi tự động -----
@@ -233,6 +275,8 @@ def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime)
 
     link = link_of(db, device.id)
     if link is None:
+        if is_held(db, device.id):  # một người đã bỏ gắn: chờ người quyết, giữ nguyên câu lý do
+            return
         linked = _try_link(db, device, result, deep_now)
         if linked is None:
             return

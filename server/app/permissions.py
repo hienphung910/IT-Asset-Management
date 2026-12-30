@@ -38,7 +38,7 @@ AGENT_MANAGE = "agent.manage"
 AGENT_LINK = "agent.link"
 # Module 1, phần quét không cần agent. Thông tin xác thực là quyền nhạy cảm nên tách riêng khỏi
 # quyền quản lý mục tiêu và phiên quét. SCAN_VIEW và SCAN_MANAGE dùng cho mục tiêu, lịch và danh sách
-# loại trừ (NV-1.1.2, routes/scan_targets.py); phần phiên quét (NV-1.1.3) chưa có route nào.
+# loại trừ (NV-1.1.2, routes/scan_targets.py) và cho phiên quét (NV-1.1.3, routes/scan_runs.py).
 SCAN_CREDENTIAL_MANAGE = "scan.credential.manage"
 SCAN_VIEW = "scan.view"
 SCAN_MANAGE = "scan.manage"
@@ -56,7 +56,7 @@ PERMISSIONS = {
     CATALOG_MANAGE: "Thêm và sửa danh mục, vị trí",
     USER_MANAGE: "Duyệt, khóa, đổi vai trò và nối tài khoản với nhân viên",
     AGENT_MANAGE: "Cấp và thu hồi mã kết nạp, thu hồi agent",
-    AGENT_LINK: "Gắn máy do agent báo cáo vào tài sản có sẵn, bỏ gắn",
+    AGENT_LINK: "Gắn máy do agent báo cáo hoặc do quét mạng phát hiện vào tài sản có sẵn, bỏ gắn",
     SCAN_CREDENTIAL_MANAGE: "Xem, thêm, sửa, xóa và thử thông tin xác thực dùng để quét",
     SCAN_VIEW: "Xem mục tiêu quét, phiên quét và kết quả",
     SCAN_MANAGE: "Thêm và sửa mục tiêu quét, danh sách loại trừ; chạy và dừng phiên quét",

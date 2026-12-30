@@ -579,6 +579,8 @@ function logItem(h) {
     status: "Đổi trạng thái",
     agent_link: "Gắn với máy do agent báo cáo",
     agent_unlink: "Bỏ gắn agent",
+    scan_link: "Gắn với thiết bị do quét mạng phát hiện",
+    scan_unlink: "Bỏ gắn thiết bị quét",
   }[h.action] || h.action;
   const statuses = h.to_status
     ? `<div class="log-status">${h.from_status ? `${led(h.from_status)}<span aria-hidden="true">→</span>` : ""}${led(h.to_status)}</div>`
