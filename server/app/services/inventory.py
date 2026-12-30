@@ -226,10 +226,15 @@ def apply_report(db: Session, asset: Asset, agent: Agent, *, track: bool = False
     """Chép báo cáo gần nhất của agent vào phần dữ liệu kỹ thuật của tài sản. `track=True` khi
     agent đã gắn với tài sản này từ trước (một báo cáo định kỳ): thay đổi của danh sách phần mềm
     khi đó được ghi vào lịch sử cài / gỡ."""
-    report = agent.report
-    if not report:  # agent vừa kết nạp, chưa báo cáo lần nào
+    if not agent.report:  # agent vừa kết nạp, chưa báo cáo lần nào
         return
     _lock_technical(db, asset)
+    _write_report(db, asset, agent, track=track)
+
+
+def _write_report(db: Session, asset: Asset, agent: Agent, *, track: bool = False) -> None:
+    """Phần ghi của apply_report. Dòng asset phải đã được khóa (`_lock_technical`)."""
+    report = agent.report
     for column in _COLUMNS:
         setattr(asset, column, report.get(column))
     asset.hardware = hardware_of(report)
@@ -290,11 +295,19 @@ def clear_technical(db: Session, asset: Asset) -> None:
 
 
 def link(db: Session, agent: Agent, asset: Asset, matched_by: str) -> None:
-    """Gắn agent với tài sản và chép ngay báo cáo gần nhất sang."""
+    """Gắn agent với tài sản và chép ngay báo cáo gần nhất sang.
+
+    Dòng asset được khóa ghi TRƯỚC khi agent.asset_id được đặt, kể cả khi agent chưa có báo cáo
+    nào để chép: khóa ngoại của agent.asset_id tự lấy khóa chia sẻ trên dòng asset lúc câu UPDATE
+    agent được gửi đi, và khóa ghi tới sau đó là nâng khóa chia sẻ lên khóa ghi, kiểu deadlock
+    giữa lần gắn này và một phiên quét đang ghi cùng tài sản. Đừng dời lần khóa xuống dưới: thứ tự
+    này không được dựa vào việc Session có tự flush hay không (tests/test_agent_lock_order.py)."""
+    _lock_technical(db, asset)
     agent.asset = asset
     agent.matched_by = matched_by
     agent.pending_reason = None
-    apply_report(db, asset, agent)
+    if agent.report:
+        _write_report(db, asset, agent)
 
 
 def unlink(db: Session, agent: Agent, reason: str) -> Asset | None:
