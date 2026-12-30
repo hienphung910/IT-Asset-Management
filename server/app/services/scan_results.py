@@ -1,8 +1,9 @@
-"""Lưu kết quả quét một máy vào các bảng scan_device* và scan_result (NV-1.1.3, đợt 1).
+"""Lưu kết quả quét một máy vào các bảng scan_device* và scan_result (NV-1.1.3).
 
-Không hàm nào ở đây tự commit: services/scan_runs.py gọi `store` cho từng máy rồi commit. Đợt 1
-chỉ ghi dữ liệu của NGUỒN (thiết bị do quét phát hiện); không đọc và không ghi bảng asset. Thiết
-bị mới nhận một dòng scan_device_pending với lý do trung tính; việc so khớp với tài sản là đợt 2.
+Không hàm nào ở đây tự commit: services/scan_runs.py gọi `store` cho từng máy rồi commit. Tệp
+này chỉ ghi dữ liệu của NGUỒN (thiết bị do quét phát hiện); không đọc và không ghi bảng asset.
+Thiết bị mới nhận một dòng scan_device_pending với lý do trung tính; việc so khớp với tài sản và
+ghi vào tài sản nằm ở services/scan_merge.py, chạy ngay sau `store` trong cùng transaction.
 
 Nhận ra thiết bị (`find_device`):
 1. Kết quả có MAC và đã có thiết bị mang MAC đó: là thiết bị đó, dù lần này nó ở địa chỉ khác.
@@ -35,7 +36,7 @@ from . import audit
 from .custody import BusinessError
 from .inventory import meaningful
 
-# Lý do chờ của thiết bị mới ở đợt 1: chưa có bước so khớp nào chạy
+# Lý do chờ của thiết bị vừa tạo, trước khi bước so khớp (scan_merge.merge) chạy lần đầu
 PENDING_REASON = "Chưa so khớp với tài sản nào."
 MESSAGE_MAX = 500      # scan_result_message.message
 FINGERPRINT_MAX = 120  # scan_device_ssh_key.fingerprint
@@ -298,8 +299,8 @@ def store_deep(db: Session, device: ScanDevice, report: dict, software: list[dic
 
 def deep_report(db: Session, device: ScanDevice, *, software: bool = True) -> dict | None:
     """Dựng lại dict cùng dạng báo cáo của agent (AgentReportIn, kể cả `software`) từ dữ liệu
-    quét sâu đã lưu của một thiết bị; None khi thiết bị chưa quét sâu lần nào. Đợt 2 dùng hàm này
-    để so khớp và chép dữ liệu sang tài sản bằng cùng đường với báo cáo của agent. `ip_address`
+    quét sâu đã lưu của một thiết bị; None khi thiết bị chưa quét sâu lần nào. scan_merge dùng hàm
+    này để so khớp và chép dữ liệu sang tài sản bằng cùng đường với báo cáo của agent. `ip_address`
     không có ở đây: IP gần nhất nằm ở scan_result. `software=False` thì bỏ khóa `software` (một
     máy có hàng nghìn dòng; bước so khớp không cần tới)."""
     if device.identity is None and device.os is None and device.compute is None:

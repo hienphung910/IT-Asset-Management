@@ -11,7 +11,9 @@ phiên quét sống suốt phiên, còn người dùng có thể gắn / bỏ g�
 Thứ tự khóa ở MỌI đường (phiên quét và ba route bằng tay): dòng scan_device trước, dòng asset
 sau. Dòng asset được khóa TRƯỚC khi thêm scan_device_link hay custody_log: khóa ngoại của hai
 bảng đó tự lấy khóa chia sẻ trên dòng asset, và nâng khóa chia sẻ lên khóa ghi là kiểu deadlock
-kinh điển giữa hai transaction. Không bao giờ khóa asset_assignment.
+kinh điển giữa hai transaction. Không bao giờ khóa asset_assignment. Báo cáo của agent cũng khóa
+dòng asset trước khi ghi (`inventory.apply_report`), nên "tài sản đã có agent chưa" xét sau khi
+có khóa là câu trả lời chắc chắn.
 
 Quy tắc so khớp (dùng chung `inventory.find_asset` với agent):
 - Thiết bị đã có dữ liệu quét sâu: serial > BIOS UUID > MAC (mọi card) > tên máy. Tên máy chỉ được

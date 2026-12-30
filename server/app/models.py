@@ -345,8 +345,8 @@ class AssetSoftware(Base):
 # JSON, không lưu giá trị suy ra được. Cột chỉ đúng cho một loại dòng nằm ở bảng con 1:1 (khóa chính
 # trùng khóa ngoại): có dòng nghĩa là có thông tin đó. Dòng 1:1 thì sửa tại chỗ, không thay bằng đối
 # tượng mới (SQLAlchemy INSERT trước DELETE và vướng khóa chính).
-# scan_device_link đã khai báo nhưng chưa có code nào ghi: việc gắn thiết bị quét với tài sản là
-# đợt 2 của NV-1.1.3.
+# scan_device_link và scan_device_pending do services/scan_merge.py và routes/scan_devices.py ghi:
+# mỗi thiết bị quét có đúng một trong hai dòng.
 
 # Loại của một bộ thông tin xác thực (scan_credential.kind)
 CRED_WINRM = "winrm"        # tài khoản Windows, đăng nhập qua WinRM
