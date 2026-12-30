@@ -246,21 +246,27 @@ def unlink_device(device_id: int, db: Session = Depends(get_db),
     """Sửa một lần gắn nhầm: thiết bị về chờ xác nhận và không tự gắn lại (dòng scan_device_hold,
     cho tới khi một người gắn bằng tay hoặc tạo tài sản từ nó). Dữ liệu kỹ thuật trên
     tài sản chỉ bị xóa khi nó do chính quét mạng ghi: tài sản không gắn agent nào (agent thắng
-    quét mạng, nên có agent thì dữ liệu là của agent) VÀ thiết bị đã từng quét sâu được."""
+    quét mạng, nên có agent thì dữ liệu là của agent) VÀ thiết bị đã từng quét sâu được. Thiết bị
+    chỉ quét nông do một người gắn thì chỉ để lại địa chỉ MAC trên tài sản
+    (`scan_merge.gives_mac`); MAC đó được xóa theo `scan_merge.takes_mac_back`."""
     device = _get_device(db, device_id, lock=True)
     link = scan_merge.link_of(db, device.id)
     if link is None:
         raise HTTPException(409, "Thiết bị này chưa gắn với tài sản nào.")
     asset = scan_merge.lock_asset(db, link.asset_id)
     clear = not scan_merge.has_agent(db, asset.id) and scan_merge.has_deep_data(device)
+    drop_mac = scan_merge.takes_mac_back(db, device, asset, link.matched_by)  # đọc trước khi gỡ link
     name = scan_merge.device_name(db, device)
     scan_merge.detach(db, link, scan_merge.unlinked_by(actor.full_name, asset.asset_tag))
     scan_merge.hold(db, device.id)
     if clear:
         inventory.clear_technical(db, asset)
+    elif drop_mac:
+        asset.mac_address = None
     custody.add_log(db, asset, actor, "scan_unlink", None, None,
                     note=f"Bỏ gắn thiết bị {name} do quét mạng phát hiện"
-                         + (", xóa dữ liệu kỹ thuật do quét mạng ghi" if clear else ""))
+                         + (", xóa dữ liệu kỹ thuật do quét mạng ghi" if clear else "")
+                         + (", xóa địa chỉ MAC của thiết bị khỏi tài sản" if drop_mac else ""))
     db.commit()
     return _out(db, device)
 
@@ -271,7 +277,8 @@ def create_asset_from_device(device_id: int, db: Session = Depends(get_db),
     """Tạo tài sản mới từ một thiết bị đang chờ xác nhận rồi gắn thiết bị vào đó. Quét mạng không
     bao giờ tự tạo tài sản; đây là "thêm tài sản" nên cần asset.write. Serial, hãng và model lấy từ
     dữ liệu quét sâu, sửa lại được như mọi tài sản. Thiết bị chỉ quét nông vẫn tạo được nếu đã
-    biết địa chỉ MAC (tài sản khi đó chỉ có tên; hồ sơ kỹ thuật có từ lần quét sâu đầu tiên)."""
+    biết địa chỉ MAC (tài sản khi đó chỉ có tên và địa chỉ MAC của thiết bị; cấu hình và phần mềm
+    có từ lần quét sâu đầu tiên)."""
     device = _get_device(db, device_id, lock=True)
     _require_pending(db, device)
     stored = scan_results.deep_report(db, device, software=False)

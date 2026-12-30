@@ -466,10 +466,11 @@ class CreateAssetTests(ApiTestCase):
         named = self.fresh().get(Asset, self.ok(self.create(self.device_at(1).id), 201)["asset"]["id"])
         by_ip = self.fresh().get(Asset, self.ok(self.create(self.device_at(2).id), 201)["asset"]["id"])
         self.assertEqual((named.name, by_ip.name), (host, f"Thiết bị tại {self.ip(2)}"))
-        # Máy chỉ quét nông: tài sản chỉ nhận thời điểm thấy, kể cả MAC cũng chưa ghi
+        # Máy chỉ quét nông: tài sản nhận thời điểm thấy và địa chỉ MAC của thiết bị, không gì khác
         technical = self.snapshot(named, TECHNICAL)
         self.assertIsNotNone(technical.pop("last_seen"))
         self.assertIsNotNone(technical.pop("first_seen"))
+        self.assertEqual(technical.pop("mac_address"), self.device_at(1).mac_address)
         self.assert_blank(technical)
         self.assertEqual(self.custody(named.id)[0][2], f"Tạo từ thiết bị {host} do quét mạng phát hiện")
 
@@ -477,6 +478,165 @@ class CreateAssetTests(ApiTestCase):
                          "Thiết bị này chưa quét sâu được và chưa biết địa chỉ MAC nên chưa đủ căn cứ để tạo "
                          "tài sản. Quét sâu được máy này, hoặc gắn bằng tay vào tài sản có sẵn.")
         self.assertEqual(self.fresh().query(Asset).count(), count + 2)
+
+
+# ============================== MAC của thiết bị chỉ quét nông ==============================
+
+class ShallowMacTests(ApiTestCase):
+    """Một NGƯỜI tạo tài sản từ, hoặc gắn bằng tay, một thiết bị chưa quét sâu được nhưng đã biết
+    MAC: tài sản (không agent, chưa có MAC) nhận MAC của thiết bị, để agent cài sau trên chính máy
+    đó tự gắn vào đúng tài sản. Bỏ gắn thì MAC đó được xóa."""
+
+    UNLINK_MAC = "Bỏ gắn thiết bị {} do quét mạng phát hiện, xóa địa chỉ MAC của thiết bị khỏi tài sản"
+    UNLINK = "Bỏ gắn thiết bị {} do quét mạng phát hiện"
+
+    def shallow_pending(self, last: int, mac: str | None) -> ScanDevice:
+        self.shallow_host(last, mac=mac.upper() if mac else None)  # máy trả lời viết hoa: lưu ở dạng chuẩn
+        self.scan(last)
+        return self.assert_pending(last, scan_merge.SHALLOW_NO_MATCH if mac else scan_merge.NO_MAC)
+
+    def only_mac_and_sightings(self, asset: Asset, mac: str | None) -> None:
+        technical = self.snapshot(asset, TECHNICAL)
+        self.assertIsNotNone(technical.pop("first_seen"))
+        self.assertIsNotNone(technical.pop("last_seen"))
+        self.assertEqual(technical.pop("mac_address"), mac)
+        self.assert_blank(technical)
+
+    def test_created_asset_takes_the_mac_and_a_later_real_agent_links_to_it(self):
+        mac, host = rand_mac(), "may-" + rand()
+        device = self.shallow_pending(1, mac)
+        created = self.ok(self.create(device.id, "manager"), 201)
+        asset = self.fresh().get(Asset, created["asset"]["id"])
+        self.only_mac_and_sightings(asset, mac)
+        self.assertEqual(self.ok(self.admin.call("GET", f"/api/assets/{asset.id}/inventory"))["mac_address"], mac)
+        self.assertEqual([action for action, _, _ in self.custody(asset.id)], ["create"])
+
+        # Agent thật cài sau trên chính máy đó: báo cáo qua API, card mạng mang đúng MAC ấy (viết
+        # kiểu Windows), không serial nào khớp. Agent tự gắn theo MAC, không thành máy chờ.
+        machine = AgentMachine(self.server, self.code, hostname=host)
+        raw = mac.replace(":", "-").upper()
+        self.ok(machine.report(hostname=host, serial_number=serial(), os_name="Windows 11", mac_address=raw,
+                               nics=[{"name": "Wi-Fi", "mac": rand_mac(), "ipv4": []},
+                                     {"name": "Ethernet", "mac": raw, "ipv4": ["10.9.9.9"]}]))
+        agent = self.ok(self.admin.call("GET", f"/api/agents/{machine.id}"))
+        self.assertEqual((agent["asset"]["id"], agent["matched_by"], agent["pending_reason"]), (asset.id, "mac", None))
+        after = self.snapshot(asset)
+        self.assertEqual((after["hostname"], after["os_name"], after["mac_address"]), (host, "Windows 11", mac))
+        self.assert_linked(1, asset, "created")  # tài sản gắn cả hai nguồn
+
+        # Tài sản đã có agent: bỏ gắn thiết bị quét không xóa gì, dữ liệu là của agent
+        before = self.snapshot(asset)
+        self.ok(self.unlink(device.id))
+        self.assertEqual(self.snapshot(asset), before)
+        self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK.format(self.ip(1)))
+
+    def test_manual_link_writes_the_mac_to_an_asset_without_one(self):
+        mac = rand_mac()
+        asset = self.api_asset()
+        device = self.shallow_pending(1, mac)
+        before = self.snapshot(asset, MANAGED)
+
+        self.ok(self.link(device.id, asset.asset_tag, "manager"))
+
+        self.assert_linked(1, asset, "manual")
+        self.only_mac_and_sightings(asset, mac)
+        self.assertEqual(self.snapshot(asset, MANAGED), before)
+        # Phiên sau thấy lại máy: không đổi gì ngoài thời điểm thấy
+        self.scan(1)
+        self.only_mac_and_sightings(asset, mac)
+
+        self.ok(self.unlink(device.id, "manager"))
+        self.only_mac_and_sightings(asset, None)  # MAC được xóa, thời điểm thấy giữ như quy tắc cũ
+        self.assertEqual(self.custody(asset.id)[-2:], [
+            ("scan_link", self.user_id("manager"), f"Gắn với thiết bị {self.ip(1)} do quét mạng phát hiện"),
+            ("scan_unlink", self.user_id("manager"), self.UNLINK_MAC.format(self.ip(1)))])
+
+    def test_unlink_of_a_created_asset_removes_the_mac(self):
+        mac = rand_mac()
+        device = self.shallow_pending(1, mac)
+        asset = self.fresh().get(Asset, self.ok(self.create(device.id), 201)["asset"]["id"])
+        self.only_mac_and_sightings(asset, mac)
+
+        self.ok(self.unlink(device.id))
+
+        self.only_mac_and_sightings(asset, None)
+        self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK_MAC.format(self.ip(1)))
+        # Thiết bị đang được giữ và tài sản không còn MAC đó: phiên sau không gắn lại
+        self.scan(1)
+        self.assertIsNone(self.link(self.device_at(1)))
+
+    def test_manual_link_keeps_another_mac_of_the_asset(self):
+        other, mac = rand_mac(), rand_mac()
+        asset = self.make_asset(mac_address=other, hostname="ten-da-ghi")
+        device = self.shallow_pending(1, mac)
+
+        self.ok(self.link(device.id, asset.asset_tag))
+        self.assertEqual(self.snapshot(asset)["mac_address"], other)
+
+        # MAC của tài sản không phải của thiết bị này: bỏ gắn không xóa
+        before = self.snapshot(asset)
+        self.ok(self.unlink(device.id))
+        self.assertEqual(self.snapshot(asset), before)
+        self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK.format(self.ip(1)))
+
+    def test_manual_link_to_an_asset_with_an_agent_writes_no_mac(self):
+        sn, host = serial(), "may-" + rand()
+        asset = self.api_asset(serial_number=sn)
+        machine = AgentMachine(self.server, self.code, hostname=host)
+        self.ok(machine.report(hostname=host, serial_number=sn))  # agent không báo MAC nào
+        self.assertEqual(self.ok(self.admin.call("GET", f"/api/agents/{machine.id}"))["asset"]["id"], asset.id)
+        device = self.shallow_pending(1, rand_mac())
+        before = self.snapshot(asset)
+        self.assertIsNone(before["mac_address"])
+
+        self.ok(self.link(device.id, asset.asset_tag))
+
+        after = self.snapshot(asset)
+        self.assertGreaterEqual(after.pop("last_seen"), before.pop("last_seen"))
+        self.assertEqual(after, before)  # agent thắng: MAC vẫn trống
+
+        self.ok(self.unlink(device.id))
+        self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK.format(self.ip(1)))
+
+    def test_manual_link_of_a_device_without_mac_writes_no_mac(self):
+        asset = self.api_asset()
+        device = self.shallow_pending(1, None)
+        self.ok(self.link(device.id, asset.asset_tag))
+        self.only_mac_and_sightings(asset, None)
+        self.ok(self.unlink(device.id))
+        self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK.format(self.ip(1)))
+
+    def test_auto_link_by_mac_writes_nothing_and_its_unlink_keeps_the_mac(self):
+        mac = rand_mac()
+        asset = self.make_asset(mac_address=mac)
+        self.shallow_host(1, mac=mac)
+        self.scan(1)
+        device = self.assert_linked(1, asset, "mac")
+        self.only_mac_and_sightings(asset, mac)
+
+        self.ok(self.unlink(device.id))
+
+        self.only_mac_and_sightings(asset, mac)  # lần gắn không phải của người: MAC là của tài sản
+        self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK.format(self.ip(1)))
+
+    def test_unlink_after_the_device_was_scanned_deep_follows_the_deep_rule(self):
+        """Gắn tay lúc thiết bị còn nông (tài sản nhận MAC), sau đó quét sâu được: dữ liệu trên tài
+        sản là do quét ghi, bỏ gắn xóa toàn bộ theo quy tắc của thiết bị đã quét sâu."""
+        mac, host = rand_mac(), "may-" + rand()
+        asset = self.api_asset()
+        device = self.shallow_pending(1, mac)
+        self.ok(self.link(device.id, asset.asset_tag))
+        self.only_mac_and_sightings(asset, mac)
+
+        self.deep_host(1, mac=mac, hostname=host, os_name="Ubuntu 24.04")
+        self.scan(1)
+        self.assert_linked(1, asset, "manual")
+        self.assertEqual(self.snapshot(asset)["hostname"], host)
+
+        self.ok(self.unlink(device.id))
+        self.assert_blank(self.snapshot(asset, TECHNICAL))
+        self.assertEqual(self.custody(asset.id)[-1][2],
+                         f"Bỏ gắn thiết bị {host} do quét mạng phát hiện, xóa dữ liệu kỹ thuật do quét mạng ghi")
 
 
 # ============================== API đọc ==============================

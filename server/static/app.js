@@ -680,7 +680,7 @@ function inventoryPanel(a, inv, changes) {
     : dev
       ? `Nguồn: quét mạng, thiết bị ${devLink}${devHow}. Thấy gần nhất lúc ${esc(fmtDate(inv.last_seen))}.`
       : `Báo cáo cuối lúc ${esc(fmtDate(inv.last_seen))}. Hiện không còn agent nào báo cáo cho tài sản này.`;
-  // Tài sản mới chỉ được quét nông: quét mạng chỉ ghi thời điểm thấy máy
+  // Tài sản mới chỉ được quét nông: chỉ có thời điểm thấy máy, và địa chỉ MAC khi một người gắn thiết bị
   const bare = !inv.agent && dev && !inv.hardware && !inv.hostname;
   return `
     <section class="panel panel-gap">
@@ -688,7 +688,7 @@ function inventoryPanel(a, inv, changes) {
         <h2>Hồ sơ kỹ thuật</h2>
         <p class="note-hint">${source}</p>
       </div>
-      ${bare ? `<p class="note-hint">Máy này chưa quét sâu được nên mới chỉ biết thời điểm thấy máy trên mạng. Cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên.</p>` : `
+      ${bare ? `<p class="note-hint">Máy này chưa quét sâu được nên mới chỉ biết ${inv.mac_address ? `địa chỉ MAC (<span class="mono">${esc(inv.mac_address)}</span>) và ` : ""}thời điểm thấy máy trên mạng. Cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên.</p>` : `
       ${machineInfo(inv, hw)}
       ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể ${inv.agent || !dev ? "agent" : "thiết bị quét"} đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
       ${inv.banned_software.length ? `<p class="warn">Máy này đang cài phần mềm bị cấm: ${esc(inv.banned_software.join(", "))}. <a href="#/software/violations" data-violations-of="${esc(a.asset_tag)}">Xem ở danh sách máy vi phạm</a></p>` : ""}
@@ -2818,7 +2818,7 @@ async function scanDeviceAction(act, d, done) {
     if (act === "create") {
       const what = d.has_deep_data
         ? "Serial, hãng và model lấy theo dữ liệu quét sâu của máy"
-        : "Máy này chưa quét sâu được nên tài sản mới chỉ có tên, hồ sơ kỹ thuật sẽ có từ lần quét sâu đầu tiên";
+        : "Máy này chưa quét sâu được nên tài sản mới chỉ có tên và địa chỉ MAC của máy, cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên";
       if (!confirm(`Tạo một tài sản mới từ thiết bị ${name}? ${what}; sau đó sửa lại được như mọi tài sản.`)) return;
       const res = await api(`/scan-devices/${d.id}/asset`, { method: "POST" });
       toast(`Đã tạo tài sản ${res.asset.asset_tag} từ thiết bị ${name}`);

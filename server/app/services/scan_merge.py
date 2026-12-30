@@ -197,10 +197,32 @@ def other_device_reason(db: Session, device_id: int, asset: Asset, label: str) -
     )
 
 
+def gives_mac(db: Session, device: ScanDevice, asset: Asset) -> bool:
+    """Một NGƯỜI vừa gắn thiết bị này vào tài sản (gắn bằng tay, tạo tài sản): tài sản có nhận địa
+    chỉ MAC của thiết bị không. Có, khi thiết bị chưa có dữ liệu quét sâu nhưng đã biết MAC, tài sản
+    không gắn agent nào và chưa có MAC. Nhờ vậy agent cài sau trên chính máy đó tự gắn theo MAC vào
+    đúng tài sản này thay vì thành một máy chờ xác nhận. Tài sản đã có MAC khác thì giữ nguyên;
+    thiết bị đã quét sâu thì `inventory.apply_scan` ghi MAC cùng mọi dữ liệu khác."""
+    return (not has_deep_data(device) and bool(device.mac_address) and not asset.mac_address
+            and not has_agent(db, asset.id))
+
+
+def takes_mac_back(db: Session, device: ScanDevice, asset: Asset, matched_by: str) -> bool:
+    """Một người bỏ gắn thiết bị: có xóa địa chỉ MAC của tài sản không. Có, khi lần gắn là của
+    người (`gives_mac` chỉ ghi ở những lần gắn đó), thiết bị vẫn chưa có dữ liệu quét sâu, tài sản
+    không gắn agent nào và MAC của tài sản bằng đúng MAC của thiết bị. Không phân biệt được MAC do
+    lần gắn ấy ghi với MAC bằng đúng giá trị đó đã có từ trước (không cột nào lưu điều này)."""
+    return (matched_by in HUMAN_LINKS and not has_deep_data(device) and bool(device.mac_address)
+            and (asset.mac_address or "").lower() == device.mac_address.lower()
+            and not has_agent(db, asset.id))
+
+
 def apply_stored(db: Session, device: ScanDevice, asset: Asset) -> None:
     """Sau một lần gắn bằng tay hoặc tạo tài sản: chép ngay những gì đã biết về thiết bị sang tài
     sản (dòng asset phải đã khóa), theo đúng quy tắc "agent thắng". Thời điểm thấy là của kết quả
-    gần nhất."""
+    gần nhất. Thiết bị chỉ quét nông thì tài sản nhận địa chỉ MAC của nó (`gives_mac`)."""
+    if gives_mac(db, device, asset):
+        asset.mac_address = device.mac_address
     latest = latest_result(db, device.id)
     if latest is None:
         return
