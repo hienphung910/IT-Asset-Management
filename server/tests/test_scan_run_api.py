@@ -473,6 +473,45 @@ class SshScanApiTests(ApiTestCase):
         self.assertNotIn("Traceback", log)
 
 
+class SlowTestConnectionApiTests(ApiTestCase):
+    """"Thử kết nối" khi việc tra địa chỉ của tên máy chậm hơn giới hạn thời gian. Máy chủ của lớp
+    này chờ 4 giây khi tra tên "localhost", giới hạn một lần thử là 1,5 giây và chỉ cho một lần
+    thử chạy cùng lúc."""
+
+    settings = {"test_timeout": 1.5, "test_slots": 1, "resolve_delay": 4.0}
+
+    def test_name_lookup_is_inside_the_time_limit_and_the_slot_is_held_until_the_thread_ends(self):
+        cred = self.make_cred(password=MARK + "-" + rand())
+        path = f"/api/scan-credentials/{cred['id']}/test"
+
+        started = time.monotonic()
+        late = self.ok(self.infra.call("POST", path, {"host": "localhost"}))
+        waited = time.monotonic() - started
+        # Trả lời theo giới hạn 1,5 giây, không chờ hết 4 giây của bước tra tên
+        self.assertLess(waited, 3.5)
+        self.assertGreaterEqual(waited, 1.4)
+        self.assertEqual((late["ok"], late["message"], late["seconds"], late["needs_host_key_confirmation"]),
+                         (False, "Quá 1.5 giây mà máy đích chưa trả lời xong nên đã ngừng chờ.", 1.5, False))
+        self.assertEqual(self.audit_tests(cred["id"]), [("localhost", False, late["message"])])
+
+        # Luồng tra tên còn chạy: chỗ của lần thử đó chưa được trả, lần thử kế tiếp bị từ chối
+        status, data = self.infra.call("POST", path, {"host": "127.0.0.1"})
+        self.assertLess(time.monotonic() - started, 4.0, "lời gọi thứ hai tới quá muộn, test không còn ý nghĩa")
+        self.assertEqual((status, data["detail"]), (409, "Đang có nhiều lần thử kết nối khác chạy. Chờ vài giây rồi thử lại."))
+        self.assertEqual(len(self.audit_tests(cred["id"])), 1)  # lần bị từ chối không ghi nhật ký
+
+        # Luồng tra tên kết thúc (4 giây kể từ lúc bắt đầu): chỗ được trả, thử lại được
+        def retry():
+            status, data = self.infra.call("POST", path, {"host": "127.0.0.1"})
+            return data if status == 200 else None
+
+        again = self.wait_for(retry, timeout=10, what="chỗ thử kết nối được trả lại")
+        self.assertGreaterEqual(time.monotonic() - started, 3.9)
+        self.assertFalse(again["ok"])  # không có máy chủ SSH thử nào ở 127.0.0.1: không kết nối được, trả lời ngay
+        self.assertNotEqual(again["message"], late["message"])
+        self.assertEqual(len(self.audit_tests(cred["id"])), 2)
+
+
 class SlowRunApiTests(ApiTestCase):
     """Phiên đủ dài để dừng giữa chừng và để giết tiến trình máy chủ giữa phiên."""
 

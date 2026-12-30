@@ -6,6 +6,7 @@ nối ghi một dòng audit_log trong cùng transaction.
 """
 import dataclasses
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
@@ -32,10 +33,14 @@ from ..services import audit, scan_results, scan_secrets
 from ..services.auth import require_perm
 from . import scan_runs as scan_run_routes
 
-# Một lần thử kết nối chờ nhiều nhất chừng này giây rồi báo không được, dù thư viện bên dưới còn chờ
+# Một lần thử kết nối chờ nhiều nhất chừng này giây rồi báo không được, dù thư viện bên dưới còn
+# chờ. Giới hạn tính chung cho cả hai việc có gọi mạng: tra địa chỉ của tên máy và đăng nhập.
 TEST_TIMEOUT_SECONDS = 45
-# Số lần thử kết nối chạy cùng lúc trong tiến trình này
+# Số lần thử kết nối chạy cùng lúc trong tiến trình này. Một lần thử quá giờ vẫn giữ chỗ cho tới
+# khi luồng gọi mạng của nó thật sự kết thúc (xem test_connection): nếu trả chỗ ngay lúc ngừng chờ,
+# số luồng còn treo trên mạng không còn bị con số này chặn.
 _test_slots = threading.BoundedSemaphore(4)
+_LATE = object()  # kết quả của một việc chưa xong khi hết giờ
 
 can_manage = require_perm(SCAN_CREDENTIAL_MANAGE)
 router = APIRouter(prefix="/api/scan-credentials", tags=["scan-credentials"],
@@ -282,18 +287,34 @@ def _test_message(result, *, approved: str | None, confirmed: str | None) -> tup
             "tay bên dưới với máy thật rồi xác nhận để thử đăng nhập."), result.ssh_host_key is not None
 
 
-def _run_test(ip: str, credential: Credential, options: ScanOptions, known: list[str]):
-    """Gọi lõi quét với giới hạn thời gian. Trả CredentialTest, hoặc None khi quá giờ."""
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="itam-cred-test")
-    try:
-        future = pool.submit(test_credential, ip, credential, options=options, known_host_keys=known,
-                             connect=scan_run_routes.runner.connect)
+class _TimedWork:
+    """Luồng riêng cho các việc có gọi mạng của MỘT lần thử kết nối, với một hạn chót chung.
+
+    `run` trả kết quả của việc, hoặc `_LATE` khi tới hạn chót mà việc chưa xong; sau đó không
+    nhận thêm việc nào. `close` trả chỗ trong `_test_slots`: ngay lập tức nếu mọi việc đã xong, còn
+    nếu có việc bị bỏ dở thì khi luồng của nó thật sự kết thúc (theo thời gian chờ của thư viện)."""
+
+    def __init__(self, seconds: float):
+        self._deadline = time.monotonic() + seconds
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="itam-cred-test")
+        self._late = None
+
+    def run(self, work, *args, **kwargs):
+        if self._late is not None:
+            return _LATE
+        future = self._pool.submit(work, *args, **kwargs)
         try:
-            return future.result(timeout=TEST_TIMEOUT_SECONDS)
+            return future.result(timeout=max(0.0, self._deadline - time.monotonic()))
         except FutureTimeout:
-            return None
-    finally:
-        pool.shutdown(wait=False)  # luồng còn chờ mạng tự kết thúc theo thời gian chờ của thư viện
+            self._late = future
+            return _LATE
+
+    def close(self) -> None:
+        self._pool.shutdown(wait=False)
+        if self._late is None:
+            _test_slots.release()
+        else:  # việc đã xong từ trước thì hàm này được gọi ngay
+            self._late.add_done_callback(lambda _: _test_slots.release())
 
 
 @router.post("/{credential_id}/test", response_model=ScanCredentialTestOut)
@@ -312,7 +333,9 @@ def test_connection(credential_id: int, data: ScanCredentialTestIn, request: Req
     khóa cho phiên quét là việc của người có scan.manage. Khi đã có khóa đã duyệt, `ssh_host_key`
     gửi lên bị bỏ qua, nên không ai "xác nhận" vòng qua được một khóa vừa đổi.
 
-    Địa chỉ nằm trong danh sách loại trừ thì từ chối. Trong lúc gọi mạng không giữ transaction nào."""
+    Địa chỉ nằm trong danh sách loại trừ thì từ chối. Trong lúc gọi mạng không giữ transaction nào.
+    Tra địa chỉ của tên máy và đăng nhập dùng chung một giới hạn TEST_TIMEOUT_SECONDS; lần thử quá
+    giờ giữ chỗ của nó trong số lần thử chạy cùng lúc cho tới khi luồng gọi mạng thật sự kết thúc."""
     cred = _get_credential(db, credential_id)
     if cred.secret is None:
         raise HTTPException(409, "Bộ thông tin xác thực này chưa có bí mật. Nhập bí mật và lưu rồi thử lại.")
@@ -328,19 +351,24 @@ def test_connection(credential_id: int, data: ScanCredentialTestIn, request: Req
 
     if not _test_slots.acquire(blocking=False):
         raise HTTPException(409, "Đang có nhiều lần thử kết nối khác chạy. Chờ vài giây rồi thử lại.")
+    timed = _TimedWork(TEST_TIMEOUT_SECONDS)
+    late = (False, f"Quá {TEST_TIMEOUT_SECONDS} giây mà máy đích chưa trả lời xong nên đã ngừng chờ.")
     try:
         try:
-            plan = expand_addresses([data.host], exclusions, resolver=scan_run_routes.runner.resolver)
+            # Tra địa chỉ của tên máy cũng là gọi mạng (DNS): nằm trong cùng giới hạn thời gian
+            plan = timed.run(expand_addresses, [data.host], exclusions, resolver=scan_run_routes.runner.resolver)
         except ValueError:
             raise HTTPException(409, "Danh sách loại trừ có dòng không dùng được nên chưa thử kết nối. "
                                      "Sửa danh sách loại trừ ở trang Mục tiêu quét rồi thử lại.") from None
-        if plan.excluded_count:
+        if plan is not _LATE and plan.excluded_count:
             raise HTTPException(422, {"message": "Địa chỉ này nằm trong danh sách loại trừ nên không thử kết nối.",
                                       "field": "host"})
         approved = confirmed = fingerprint = None
         needs_confirmation = False
         protocol, seconds = credential.protocol, 0.0
-        if not plan.hosts:
+        if plan is _LATE:
+            (ok, message), seconds = late, float(TEST_TIMEOUT_SECONDS)
+        elif not plan.hosts:
             ok, message = False, "Không tìm thấy địa chỉ IP của tên máy này."
         else:
             ip = plan.hosts[0].ip  # tên máy: thử đúng địa chỉ vừa đối chiếu với danh sách loại trừ
@@ -352,16 +380,15 @@ def test_connection(credential_id: int, data: ScanCredentialTestIn, request: Req
                 known = [approved or confirmed] if (approved or confirmed) else []
             options = dataclasses.replace(scan_run_routes.runner.options or ScanOptions(),
                                           require_known_host_key=True)
-            result = _run_test(ip, credential, options, known)
-            if result is None:
-                ok, message = False, (f"Quá {TEST_TIMEOUT_SECONDS} giây mà máy đích chưa trả lời xong "
-                                      "nên đã ngừng chờ.")
-                seconds = float(TEST_TIMEOUT_SECONDS)
+            result = timed.run(test_credential, ip, credential, options=options, known_host_keys=known,
+                               connect=scan_run_routes.runner.connect)
+            if result is _LATE:
+                (ok, message), seconds = late, float(TEST_TIMEOUT_SECONDS)
             else:
                 ok, seconds, fingerprint = result.ok, result.seconds, result.ssh_host_key
                 message, needs_confirmation = _test_message(result, approved=approved, confirmed=confirmed)
     finally:
-        _test_slots.release()
+        timed.close()
 
     message = scan_results.cut(message)
     log = audit.add_log(db, actor=user, ip=audit.client_ip(request), object_type=AUDIT_SCAN_CREDENTIAL,

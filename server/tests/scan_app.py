@@ -12,7 +12,9 @@
 
 Các khóa của ITAM_TEST_SCAN: ssh_port, winrm_port, snmp_port (bắt buộc); heartbeat_seconds,
 orphan_seconds, tick_seconds, connect_timeout, max_active, probe_delay (giây chờ thêm ở mỗi địa
-chỉ, để phiên đủ dài cho test dừng phiên và test giết tiến trình).
+chỉ, để phiên đủ dài cho test dừng phiên và test giết tiến trình); cho "Thử kết nối": test_timeout
+(giây, thay TEST_TIMEOUT_SECONDS), test_slots (số lần thử cùng lúc), resolve_delay (giây bộ phân giải
+tên "localhost" chờ trước khi trả 127.0.0.1).
 """
 import ipaddress
 import json
@@ -112,3 +114,15 @@ if "tick_seconds" in settings:
 if "max_active" in settings:
     import threading
     runner._slots = threading.BoundedSemaphore(int(settings["max_active"]))
+if "test_timeout" in settings:
+    credential_routes.TEST_TIMEOUT_SECONDS = float(settings["test_timeout"])
+if "test_slots" in settings:
+    import threading
+    credential_routes._test_slots = threading.BoundedSemaphore(int(settings["test_slots"]))
+if "resolve_delay" in settings:
+    def slow_resolver(name: str) -> list[str]:
+        # check_loopback chỉ cho tên "localhost" đi tới đây; không gói DNS nào được gửi
+        time.sleep(float(settings["resolve_delay"]))
+        return ["127.0.0.1"]
+
+    runner.resolver = slow_resolver
