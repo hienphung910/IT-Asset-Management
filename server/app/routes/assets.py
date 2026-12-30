@@ -16,7 +16,7 @@ from ..models import (
 from ..schemas import (
     AssetIn, AssetOut, AssetPage, CheckinIn, CheckoutIn, InventoryOut, LogOut, StatusIn,
 )
-from ..services import custody, inventory
+from ..services import custody, inventory, scan_merge
 from ..permissions import ASSET_CUSTODY, ASSET_STATUS, ASSET_WRITE, VIEW_ALL, has_permission
 from ..services.auth import current_user, require_perm
 
@@ -275,7 +275,8 @@ def asset_history(asset_id: int, db: Session = Depends(get_db)):
 @router.get("/{asset_id}/inventory", response_model=InventoryOut,
             dependencies=[Depends(require_perm(VIEW_ALL))])
 def asset_inventory(asset_id: int, db: Session = Depends(get_db)):
-    """Hồ sơ kỹ thuật do agent báo cáo: cấu hình phần cứng, hệ điều hành, phần mềm đã cài.
+    """Hồ sơ kỹ thuật do agent báo cáo hoặc do quét mạng ghi: cấu hình phần cứng, hệ điều hành,
+    phần mềm đã cài, kèm nguồn đang gắn (`agent`, `scan_device`; có cả hai thì dữ liệu là của agent).
     Như lịch sử lưu ký, vai trò Nhân viên không xem được (NV-1.4.2 chỉ nêu Quản trị hạ tầng,
     Helpdesk, Kiểm toán)."""
     asset = _get_asset(db, asset_id)
@@ -290,6 +291,7 @@ def asset_inventory(asset_id: int, db: Session = Depends(get_db)):
         "os_name": asset.os_name, "os_version": asset.os_version, "hardware": asset.hardware,
         "first_seen": asset.first_seen, "last_seen": asset.last_seen,
         "agent": db.scalar(select(Agent).where(Agent.asset_id == asset.id)),
+        "scan_device": scan_merge.source_of(db, asset.id),
         "software": software,
         "serial_differs": bool(reported and asset.serial_number
                                and reported.lower() != asset.serial_number.strip().lower()),

@@ -1,5 +1,5 @@
-"""API thiết bị quét (NV-1.1.3 đợt 2, NV-1.3.1): gắn bằng tay một thiết bị do quét mạng phát hiện
-vào tài sản, bỏ gắn, tạo tài sản từ nó.
+"""API thiết bị quét (NV-1.1.3 đợt 2, NV-1.3.1): danh sách và chi tiết thiết bị do quét mạng phát
+hiện, gắn bằng tay một thiết bị vào tài sản, bỏ gắn, tạo tài sản từ nó.
 
 Mọi route ở đây cần asset.view_all (như danh sách agent), không cần scan.view: người quản lý tài
 sản xử lý máy chờ xác nhận mà không cần xem phiên quét. Route ghi tự gắn thêm agent.link (gắn, bỏ
@@ -10,15 +10,20 @@ Ba route ghi khóa theo đúng thứ tự của phiên quét: dòng scan_device 
 kiểm tra lại mọi điều kiện sau khi có khóa. Mỗi thao tác ghi một dòng custody_log trong cùng
 transaction. Không route nào xóa scan_device.
 """
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from ..database import get_db
-from ..models import Asset, ScanDevice, ScanDevicePending, ScanResult, User
+from ..models import (
+    Asset, ScanDevice, ScanDeviceLink, ScanDevicePending, ScanDeviceSoftware, ScanResult, User,
+)
 from ..permissions import AGENT_LINK, ASSET_WRITE, VIEW_ALL
-from ..schemas import AgentLinkIn, AssetIn, ScanDeviceOut
+from ..schemas import (
+    AgentLinkIn, AssetIn, ScanDeviceDetailOut, ScanDeviceLinkedAsset, ScanDeviceOut, ScanDevicePage,
+    ScanDeviceSoftwarePage, ScanDeviceState,
+)
 from ..services import custody, inventory, scan_merge, scan_results
 from ..services.auth import require_perm
 from .assets import add_asset
@@ -70,8 +75,6 @@ def _out(db: Session, device: ScanDevice) -> dict:
     return outs(db, [device])[0]
 
 
-# ----- Gắn, bỏ gắn, tạo tài sản -----
-
 def _get_device(db: Session, device_id: int, *, lock: bool = False) -> ScanDevice:
     """Thiết bị theo id; `lock=True` thì khóa dòng trước rồi đọc lại (dòng thiết bị luôn được khóa
     trước dòng asset)."""
@@ -82,6 +85,116 @@ def _get_device(db: Session, device_id: int, *, lock: bool = False) -> ScanDevic
         raise HTTPException(404, "Không tìm thấy thiết bị này.")
     return device
 
+
+def _like(text: str) -> str:
+    """Mẫu LIKE "có chứa", coi % và _ người dùng gõ là chữ thường. Ký tự thoát là "|" chứ không
+    phải dấu gạch chéo ngược, vì MySQL và SQLite hiểu dấu đó trong chuỗi theo hai cách khác nhau."""
+    for char in ("|", "%", "_"):
+        text = text.replace(char, "|" + char)
+    return "%" + text + "%"
+
+
+# ----- Đọc -----
+
+DEEP_ROWS = (selectinload(ScanDevice.identity), selectinload(ScanDevice.os), selectinload(ScanDevice.compute))
+SEEN_LIMIT = 20  # số lần thấy gần nhất hiện ở trang chi tiết
+
+
+@router.get("/scan-devices", response_model=ScanDevicePage)
+def list_devices(state: ScanDeviceState | None = Query(None), q: str | None = Query(None, max_length=100),
+                 limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                 db: Session = Depends(get_db)):
+    """Các thiết bị do quét mạng phát hiện, máy vừa thấy gần nhất đứng trước. `state` lọc máy chờ
+    xác nhận / đã gắn; `q` tìm theo tên máy, MAC hoặc một địa chỉ IP máy từng trả lời."""
+    linked = select(ScanDeviceLink.device_id)
+    where = []
+    if state == "linked":
+        where.append(ScanDevice.id.in_(linked))
+    elif state == "pending":
+        where.append(ScanDevice.id.not_in(linked))
+    if q and q.strip():
+        pattern = _like(q.strip().lower())
+        where.append(or_(
+            func.lower(ScanDevice.hostname).like(pattern, escape="|"),
+            func.lower(ScanDevice.mac_address).like(pattern, escape="|"),
+            ScanDevice.id.in_(select(ScanResult.device_id).where(ScanResult.ip_address.like(pattern, escape="|"))),
+        ))
+    total = db.scalar(select(func.count()).select_from(ScanDevice).where(*where))
+    newest = select(func.max(ScanResult.id)).where(ScanResult.device_id == ScanDevice.id).scalar_subquery()
+    devices = db.scalars(select(ScanDevice).where(*where).order_by(newest.desc(), ScanDevice.id.desc())
+                         .limit(limit).offset(offset).options(*DEEP_ROWS)).all()
+    everything = db.scalar(select(func.count()).select_from(ScanDevice))
+    n_linked = db.scalar(select(func.count()).select_from(ScanDeviceLink))
+    return {"items": outs(db, devices), "total": total,
+            "counts": {"linked": n_linked, "pending": everything - n_linked}}
+
+
+@router.get("/scan-devices/links", response_model=list[ScanDeviceLinkedAsset])
+def list_links(db: Session = Depends(get_db)):
+    """Mọi tài sản đang gắn một thiết bị quét, để hộp chọn tài sản đánh dấu những tài sản không
+    chọn được. Khai báo trước /scan-devices/{device_id}."""
+    rows = db.execute(select(ScanDeviceLink.asset_id, ScanDevice).join(ScanDevice, ScanDevice.id == ScanDeviceLink.device_id)
+                      .order_by(ScanDeviceLink.asset_id)).all()
+    latest = _latest_results(db, [device.id for _, device in rows if not device.hostname])
+    return [{"asset_id": asset_id, "device_id": device.id,
+             "device_name": device.hostname or (latest[device.id].ip_address if device.id in latest
+                                                else f"số {device.id}")}
+            for asset_id, device in rows]
+
+
+@router.get("/scan-devices/{device_id}", response_model=ScanDeviceDetailOut)
+def device_detail(device_id: int, db: Session = Depends(get_db)):
+    """Một thiết bị kèm dữ liệu quét sâu đã lưu và các lần thấy gần nhất. Là dữ liệu của NGUỒN, như
+    trang chi tiết một agent: xem được cả khi thiết bị đang chờ xác nhận."""
+    device = _get_device(db, device_id)
+    identity, os_row, compute = device.identity, device.os, device.compute
+    seen = db.scalars(select(ScanResult).where(ScanResult.device_id == device.id)
+                      .order_by(ScanResult.id.desc()).limit(SEEN_LIMIT)).all()
+    seen_total, first_seen = db.execute(
+        select(func.count(), func.min(ScanResult.scanned_at)).where(ScanResult.device_id == device.id)).one()
+    return {
+        **_out(db, device),
+        "first_seen": first_seen,
+        "serial_number": identity.serial_number if identity else None,
+        "bios_uuid": identity.bios_uuid if identity else None,
+        "manufacturer": identity.manufacturer if identity else None,
+        "model": identity.model if identity else None,
+        "bios_version": identity.bios_version if identity else None,
+        "os_name": os_row.os_name if os_row else None,
+        "os_version": os_row.os_version if os_row else None,
+        "kernel": os_row.kernel if os_row else None,
+        "cpu_model": compute.cpu_model if compute else None,
+        "cpu_cores": compute.cpu_cores if compute else None,
+        "cpu_threads": compute.cpu_threads if compute else None,
+        "memory_mb": compute.memory_mb if compute else None,
+        "disks": sorted(device.disks, key=lambda d: d.id),
+        "nics": [{"name": n.name, "mac": n.mac, "ipv4": sorted(a.ipv4 for a in n.addresses)}
+                 for n in sorted(device.nics, key=lambda n: n.id)],
+        "software_count": db.scalar(select(func.count()).select_from(ScanDeviceSoftware)
+                                    .where(ScanDeviceSoftware.device_id == device.id)),
+        "seen": [{"run_id": r.run_id, "ip_address": r.ip_address, "outcome": r.outcome, "protocol": r.protocol,
+                  "scanned_at": r.scanned_at} for r in seen],
+        "seen_total": seen_total,
+    }
+
+
+@router.get("/scan-devices/{device_id}/software", response_model=ScanDeviceSoftwarePage)
+def device_software(device_id: int, q: str | None = Query(None, max_length=100),
+                    limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+                    db: Session = Depends(get_db)):
+    """Phần mềm trên thiết bị theo lần quét sâu gần nhất, theo trang (một máy có thể tới hàng nghìn dòng)."""
+    device = _get_device(db, device_id)
+    where = [ScanDeviceSoftware.device_id == device.id]
+    if q and q.strip():
+        where.append(func.lower(ScanDeviceSoftware.name).like(_like(q.strip().lower()), escape="|"))
+    total = db.scalar(select(func.count()).select_from(ScanDeviceSoftware).where(*where))
+    rows = db.scalars(select(ScanDeviceSoftware).where(*where)
+                      .order_by(func.lower(ScanDeviceSoftware.name), ScanDeviceSoftware.version, ScanDeviceSoftware.id)
+                      .limit(limit).offset(offset)).all()
+    return {"items": rows, "total": total}
+
+
+# ----- Gắn, bỏ gắn, tạo tài sản -----
 
 def _require_pending(db: Session, device: ScanDevice) -> None:
     """Thiết bị phải đang chờ xác nhận (gọi sau khi đã khóa dòng thiết bị)."""

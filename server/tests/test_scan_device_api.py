@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
 
-from app.models import Asset, CustodyLog, ScanDevice, ScanResult
+from app.models import Asset, CustodyLog, ScanDevice, ScanDeviceSshKeySeen, ScanResult
 from app.services import scan_merge
 from tests import test_scan_merge as merge_base
 from tests import test_scan_runs as base
@@ -102,6 +102,9 @@ class ApiTestCase(merge_base.MergeTestCase):
     def create(self, device_id: int, role: str = "admin"):
         return self.client(role).call("POST", f"/api/scan-devices/{device_id}/asset")
 
+    def assert_blank(self, values: dict):
+        self.assertEqual(values, dict.fromkeys(values))
+
     def custody(self, asset_id: int) -> list[tuple]:
         rows = self.fresh().scalars(select(CustodyLog).where(CustodyLog.asset_id == asset_id)
                                     .order_by(CustodyLog.id)).all()
@@ -165,7 +168,7 @@ class ManualLinkTests(ApiTestCase):
         after = self.snapshot(asset, TECHNICAL)
         self.assertIsNotNone(after.pop("last_seen"))
         self.assertIsNotNone(after.pop("first_seen"))
-        self.assertEqual(set(after.values()), {None})
+        self.assert_blank(after)
 
     def test_link_copies_stored_deep_data_to_an_asset_without_agent(self):
         asset = self.api_asset()
@@ -281,7 +284,7 @@ class UnlinkTests(ApiTestCase):
         reason = f"{actor['full_name']} đã bỏ gắn khỏi tài sản {asset.asset_tag}." + scan_merge.HELD
         self.assertEqual((data["state"], data["asset"], data["pending_reason"]), ("pending", None, reason))
         self.assert_pending(1, reason)
-        self.assertEqual(set(self.snapshot(asset, TECHNICAL).values()), {None})
+        self.assert_blank(self.snapshot(asset, TECHNICAL))
         self.assertEqual(self.asset_software(asset), [])
         self.assertEqual(self.snapshot(asset, MANAGED), before)
         self.assertEqual(self.custody(asset.id)[-1], (
@@ -291,7 +294,7 @@ class UnlinkTests(ApiTestCase):
         # Phiên sau: serial vẫn khớp, nhưng người đã bỏ gắn thì máy không tự gắn lại, câu lý do giữ nguyên
         self.scan(1)
         self.assert_pending(1, reason)
-        self.assertEqual(set(self.snapshot(asset, TECHNICAL).values()), {None})
+        self.assert_blank(self.snapshot(asset, TECHNICAL))
 
         # Người gắn lại bằng tay: hết giữ, dữ liệu đã lưu của thiết bị được chép lại ngay
         self.ok(self.link(device.id, asset.asset_tag))
@@ -359,7 +362,7 @@ class UnlinkTests(ApiTestCase):
         self.assertEqual(self.snapshot(asset)["hostname"], agent_host)  # agent thắng
 
         self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/unlink"))
-        self.assertEqual(set(self.snapshot(asset, TECHNICAL).values()), {None})
+        self.assert_blank(self.snapshot(asset, TECHNICAL))
         self.assert_linked(1, asset, "serial")  # bỏ gắn agent không đụng tới thiết bị quét
 
         self.scan(1)
@@ -436,13 +439,221 @@ class CreateAssetTests(ApiTestCase):
         technical = self.snapshot(named, TECHNICAL)
         self.assertIsNotNone(technical.pop("last_seen"))
         self.assertIsNotNone(technical.pop("first_seen"))
-        self.assertEqual(set(technical.values()), {None})
+        self.assert_blank(technical)
         self.assertEqual(self.custody(named.id)[0][2], f"Tạo từ thiết bị {host} do quét mạng phát hiện")
 
         self.assertEqual(self.refused(self.create(self.device_at(3).id), 409),
                          "Thiết bị này chưa quét sâu được và chưa biết địa chỉ MAC nên chưa đủ căn cứ để tạo "
                          "tài sản. Quét sâu được máy này, hoặc gắn bằng tay vào tài sản có sẵn.")
         self.assertEqual(self.fresh().query(Asset).count(), count + 2)
+
+
+# ============================== API đọc ==============================
+
+class ReadApiTests(ApiTestCase):
+
+    def devices(self, query: str = "", role: str = "admin") -> dict:
+        return self.ok(self.client(role).call("GET", "/api/scan-devices" + query))
+
+    def all_items(self, query: str) -> list[dict]:
+        """Đi hết các trang của một bộ lọc (database của lớp test có cả thiết bị của test khác)."""
+        items, offset = [], 0
+        while True:
+            page = self.devices(f"{query}&limit=200&offset={offset}")
+            items += page["items"]
+            offset += 200
+            if offset >= page["total"]:
+                return items
+
+    def test_list_shows_state_reason_asset_and_latest_sighting(self):
+        sn, host, mac = serial(), "may-" + rand(), rand_mac()
+        asset = self.api_asset(serial_number=sn)
+        self.deep_host(1, mac=mac, hostname=host, serial_number=sn, os_name="Ubuntu 24.04")
+        self.shallow_host(2)
+        run_id = self.scan(1, 2)
+        linked, waiting = self.device_at(1), self.device_at(2)
+
+        rows = {row["id"]: row for row in self.all_items(f"?q={self.prefix}")}
+        self.assertEqual(set(rows), {linked.id, waiting.id})
+        self.assertEqual(rows[linked.id], {
+            "id": linked.id, "mac_address": mac, "hostname": host, "device_type": "linux",
+            "ip_address": self.ip(1), "outcome": "deep", "protocol": "ssh",
+            "last_seen": rows[linked.id]["last_seen"], "last_run_id": run_id, "has_deep_data": True,
+            "state": "linked", "pending_reason": None, "matched_by": "serial",
+            "asset": {"id": asset.id, "asset_tag": asset.asset_tag, "name": asset.name}})
+        self.assertIsNotNone(rows[linked.id]["last_seen"])
+        row = rows[waiting.id]
+        self.assertEqual((row["state"], row["asset"], row["matched_by"], row["pending_reason"], row["outcome"],
+                          row["has_deep_data"], row["ip_address"]),
+                         ("pending", None, None, scan_merge.NO_MAC, "shallow", False, self.ip(2)))
+
+        # Lọc theo trạng thái, tìm theo tên máy / MAC / IP; % và _ là chữ thường
+        self.assertEqual([r["id"] for r in self.all_items(f"?q={self.prefix}&state=linked")], [linked.id])
+        self.assertEqual([r["id"] for r in self.all_items(f"?q={self.prefix}&state=pending")], [waiting.id])
+        self.assertEqual([r["id"] for r in self.all_items(f"?q={host.upper()}")], [linked.id])
+        self.assertEqual([r["id"] for r in self.all_items(f"?q={mac[3:]}")], [linked.id])
+        self.assertEqual(self.devices("?q=%25")["total"], 0)
+        self.assertEqual(self.devices("?q=_")["total"], 0)
+        status, _ = self.admin.call("GET", "/api/scan-devices?state=khac")
+        self.assertEqual(status, 422)
+
+    def test_list_counts_and_pagination(self):
+        lasts = list(range(1, 6))
+        ids = self.pending(*lasts)
+        whole = self.devices("?limit=1")
+        self.assertEqual(len(whole["items"]), 1)
+        counts = whole["counts"]
+        self.assertEqual(counts["pending"] + counts["linked"], self.fresh().query(ScanDevice).count())
+        self.assertEqual(self.devices("?state=pending&limit=1")["total"], counts["pending"])
+        self.assertEqual(self.devices("?state=linked&limit=1")["total"], counts["linked"])
+        # Máy vừa thấy gần nhất đứng trước; đi từng trang không lặp, không sót
+        seen = []
+        for offset in (0, 2, 4):
+            page = self.devices(f"?q={self.prefix}&limit=2&offset={offset}")
+            self.assertEqual(page["total"], 5)
+            seen += [row["id"] for row in page["items"]]
+        self.assertEqual(sorted(seen), sorted(ids))
+        self.assertEqual(len(set(seen)), 5)
+        # Gắn một máy: số đếm đổi theo
+        self.ok(self.link(ids[0], self.api_asset().asset_tag))
+        after = self.devices("?limit=1")["counts"]
+        self.assertEqual((after["pending"], after["linked"]), (counts["pending"] - 1, counts["linked"] + 1))
+
+    def test_detail_and_software(self):
+        sn, host, mac = serial(), "may-" + rand(), rand_mac()
+        software = [{"name": f"goi-{i:03d}", "version": str(i)} for i in range(7)] + [{"name": "Zsh_100%", "version": None}]
+        self.deep_host(1, mac=mac, hostname=host, serial_number=sn, bios_uuid="uuid-" + rand(), manufacturer="Dell Inc.",
+                       model="OptiPlex", bios_version="1.2", os_name="Ubuntu 24.04", os_version="24.04", kernel="6.8",
+                       cpu_model="Xeon", cpu_cores=4, cpu_threads=8, memory_mb=16000,
+                       disks=[{"name": "sda", "model": "SSD", "serial": "D1", "size_gb": 512.0, "kind": "ssd"}],
+                       software=software)
+        machine = self.net.hosts[self.ip(1)]
+        first = self.scan(1)
+        second = self.scan(1)
+        device = self.device_at(1)
+
+        data = self.ok(self.client("helpdesk").call("GET", f"/api/scan-devices/{device.id}"))
+
+        self.assertEqual({key: data[key] for key in (
+            "hostname", "mac_address", "serial_number", "bios_uuid", "manufacturer", "model", "bios_version",
+            "os_name", "os_version", "kernel", "cpu_model", "cpu_cores", "cpu_threads", "memory_mb")}, {
+            "hostname": host, "mac_address": mac, "serial_number": sn, "bios_uuid": data["bios_uuid"],
+            "manufacturer": "Dell Inc.", "model": "OptiPlex", "bios_version": "1.2", "os_name": "Ubuntu 24.04",
+            "os_version": "24.04", "kernel": "6.8", "cpu_model": "Xeon", "cpu_cores": 4, "cpu_threads": 8,
+            "memory_mb": 16000})
+        self.assertEqual(data["disks"], [{"name": "sda", "model": "SSD", "serial": "D1", "size_gb": 512.0, "kind": "ssd"}])
+        self.assertEqual(data["nics"], [{"name": "eth0", "mac": mac, "ipv4": [self.ip(1)]}])
+        self.assertEqual((data["software_count"], data["seen_total"], data["state"]), (8, 2, "pending"))
+        self.assertEqual([(s["run_id"], s["ip_address"], s["outcome"], s["protocol"]) for s in data["seen"]],
+                         [(second, self.ip(1), "deep", "ssh"), (first, self.ip(1), "deep", "ssh")])
+        self.assertEqual(data["first_seen"], data["seen"][-1]["scanned_at"])
+        self.assertFalse({"message", "ssh_key_pending", "ssh_key_approved"} & (set(data) | set(data["seen"][0])))
+
+        page = self.ok(self.admin.call("GET", f"/api/scan-devices/{device.id}/software?limit=3&offset=6"))
+        self.assertEqual((page["total"], page["items"]),
+                         (8, [{"name": "goi-006", "version": "6"}, {"name": "Zsh_100%", "version": ""}]))
+        found = self.ok(self.admin.call("GET", f"/api/scan-devices/{device.id}/software?q=H_100%25"))
+        self.assertEqual([s["name"] for s in found["items"]], ["Zsh_100%"])
+        self.assertEqual(self.ok(self.admin.call("GET", f"/api/scan-devices/{device.id}/software?q=_"))["total"], 1)
+        self.assertEqual(self.refused(self.admin.call("GET", "/api/scan-devices/999999999"), 404),
+                         "Không tìm thấy thiết bị này.")
+        self.assertEqual(self.refused(self.admin.call("GET", "/api/scan-devices/999999999/software"), 404),
+                         "Không tìm thấy thiết bị này.")
+
+        # Máy nay đưa ra một khóa máy chủ SSH chưa duyệt: khóa đó và câu lý do (nêu dấu vân tay)
+        # chỉ có ở trang phiên quét (scan.view), không ra ở API thiết bị quét
+        machine.host_key = base.KEY_A
+        third = self.scan(1)
+        self.assertEqual(self.fresh().get(ScanDeviceSshKeySeen, device.id).fingerprint, base.KEY_A)
+        self.assertIn(base.KEY_A, str(self.ok(self.admin.call("GET", f"/api/scan-runs/{third}"))))
+        detail = self.ok(self.admin.call("GET", f"/api/scan-devices/{device.id}"))
+        self.assertEqual((detail["seen_total"], detail["outcome"], detail["has_deep_data"]), (3, "shallow", True))
+        for body in (detail, self.devices(f"?q={self.prefix}")):
+            self.assertNotIn("SHA256", str(body))
+
+    def test_links_list_names_the_device_of_each_linked_asset(self):
+        named, by_ip = self.api_asset(), self.api_asset()
+        host = "may-" + rand()
+        self.shallow_host(1, hostname=host)
+        self.shallow_host(2)
+        self.scan(1, 2)
+        first, second = self.device_at(1).id, self.device_at(2).id
+        self.ok(self.link(first, named.asset_tag))
+        self.ok(self.link(second, by_ip.asset_tag))
+
+        links = {row["asset_id"]: row for row in self.ok(self.client("manager").call("GET", "/api/scan-devices/links"))}
+
+        self.assertEqual(links[named.id], {"asset_id": named.id, "device_id": first, "device_name": host})
+        self.assertEqual(links[by_ip.id], {"asset_id": by_ip.id, "device_id": second, "device_name": self.ip(2)})
+
+    def test_run_detail_and_asset_inventory_show_the_link(self):
+        sn, host = serial(), "may-" + rand()
+        asset = self.api_asset(serial_number=sn)
+        keys = set(self.ok(self.admin.call("GET", f"/api/assets/{asset.id}/inventory")))
+        self.assertIsNone(self.ok(self.admin.call("GET", f"/api/assets/{asset.id}/inventory"))["scan_device"])
+        self.deep_host(1, mac=rand_mac(), hostname=host, serial_number=sn, os_name="Ubuntu 24.04")
+        self.shallow_host(2)
+        run_id = self.scan(1, 2)
+        device = self.device_at(1)
+
+        for role in ("admin", "infra", "auditor"):  # ba vai trò có scan.view, đều có asset.view_all
+            with self.subTest(role=role):
+                run = self.ok(self.client(role).call("GET", f"/api/scan-runs/{run_id}"))
+                results = {r["ip_address"]: r for r in run["results"]}
+                self.assertEqual((results[self.ip(1)]["link_state"], results[self.ip(1)]["asset"]),
+                                 ("linked", {"id": asset.id, "asset_tag": asset.asset_tag, "name": asset.name}))
+                self.assertEqual((results[self.ip(2)]["link_state"], results[self.ip(2)]["asset"]), ("pending", None))
+
+        inventory = self.ok(self.client("helpdesk").call("GET", f"/api/assets/{asset.id}/inventory"))
+        self.assertEqual(set(inventory), keys)  # không khóa nào cũ bị đổi tên hay mất
+        self.assertEqual(inventory["scan_device"], {
+            "id": device.id, "hostname": host, "ip_address": self.ip(1), "matched_by": "serial", "outcome": "deep",
+            "last_seen": inventory["scan_device"]["last_seen"]})
+        self.assertEqual((inventory["hostname"], inventory["agent"]), (host, None))
+
+        # Bỏ gắn: trạng thái ở chi tiết phiên là trạng thái HIỆN TẠI
+        self.ok(self.unlink(device.id))
+        run = self.ok(self.admin.call("GET", f"/api/scan-runs/{run_id}"))
+        self.assertEqual({r["link_state"] for r in run["results"]}, {"pending"})
+        self.assertIsNone(self.ok(self.admin.call("GET", f"/api/assets/{asset.id}/inventory"))["scan_device"])
+
+    def test_asset_is_hidden_from_a_viewer_without_view_all(self):
+        """Không vai trò nào trong bảng quyền có scan.view mà thiếu asset.view_all, nên nhánh "không
+        nêu tài sản" không gọi được qua API bằng sáu vai trò: kiểm thẳng hàm route dùng."""
+        asset = self.api_asset()
+        (device_id,) = self.pending(1)
+        self.ok(self.link(device_id, asset.asset_tag))
+        (other_id,) = self.pending(2)
+        hidden = scan_merge.result_links(self.fresh(), [device_id, other_id], with_assets=False)
+        self.assertEqual(hidden, {device_id: {"link_state": "linked", "asset": None},
+                                  other_id: {"link_state": "pending", "asset": None}})
+        shown = scan_merge.result_links(self.fresh(), [device_id, other_id], with_assets=True)
+        self.assertEqual(shown[device_id]["asset"].id, asset.id)
+
+    def test_read_permissions_by_role(self):
+        """Thiết bị quét đọc theo asset.view_all: Quản lý tài sản và Helpdesk xem được dù không có
+        scan.view (nên không xem được phiên quét); Nhân viên không gọi được route nào."""
+        asset = self.api_asset()
+        (device_id,) = self.pending(1)
+        self.ok(self.link(device_id, asset.asset_tag))
+        run_id = self.fresh().scalar(select(ScanResult.run_id).where(ScanResult.device_id == device_id))
+        device_paths = ("/api/scan-devices", "/api/scan-devices/links", f"/api/scan-devices/{device_id}",
+                        f"/api/scan-devices/{device_id}/software", f"/api/assets/{asset.id}/inventory")
+        for role in ("admin", *ROLES):
+            for path in device_paths:
+                with self.subTest(role=role, path=path):
+                    status, _ = self.client(role).call("GET", path)
+                    self.assertEqual(status, 403 if role == "enduser" else 200)
+            with self.subTest(role=role, path="scan-runs"):
+                status, _ = self.client(role).call("GET", f"/api/scan-runs/{run_id}")
+                self.assertEqual(status, 200 if role in ("admin", "infra", "auditor") else 403)
+        # Chưa đăng nhập
+        for path in device_paths:
+            status, _ = Client(self.server).call("GET", path)
+            self.assertEqual(status, 401, path)
+        for path in ("link", "unlink", "asset"):
+            status, _ = Client(self.server).call("POST", f"/api/scan-devices/{device_id}/{path}", {"asset_tag": "x"})
+            self.assertEqual(status, 401, path)
 
 
 # ============================== Không lộ bí mật ==============================
@@ -462,6 +673,10 @@ class NoSecretTests(ApiTestCase):
         self.link(second, "KHONG-CO")
         self.unlink(second)
         self.create(second)
+        for path in ("/api/scan-devices?limit=200", "/api/scan-devices/links", f"/api/scan-devices/{first}",
+                     f"/api/scan-devices/{second}", f"/api/scan-devices/{first}/software",
+                     f"/api/assets/{asset.id}/inventory"):
+            self.ok(self.admin.call("GET", path))
         seen = "\n".join(Client.seen[start:])
         self.assertGreater(len(seen), 200)
         self.assertNotIn(MARK, seen)

@@ -209,6 +209,29 @@ def links_of(db: Session, device_ids) -> dict[int, tuple[ScanDeviceLink, Asset]]
     return {link.device_id: (link, asset) for link, asset in rows}
 
 
+def result_links(db: Session, device_ids, *, with_assets: bool) -> dict[int, dict]:
+    """Cho trang chi tiết phiên quét: mỗi thiết bị đang gắn hay đang chờ. Tài sản (id, mã, tên)
+    chỉ đi kèm khi người xem có asset.view_all; người chỉ có scan.view chỉ biết "đã gắn"."""
+    links = links_of(db, device_ids)
+    return {device_id: {"link_state": "linked" if device_id in links else "pending",
+                        "asset": links[device_id][1] if with_assets and device_id in links else None}
+            for device_id in device_ids}
+
+
+def source_of(db: Session, asset_id: int) -> dict | None:
+    """Thiết bị quét đang gắn với một tài sản, cho hồ sơ kỹ thuật của tài sản; None khi không có."""
+    link = db.execute(select(ScanDeviceLink).where(ScanDeviceLink.asset_id == asset_id)
+                      .execution_options(populate_existing=True)).scalar_one_or_none()
+    if link is None:
+        return None
+    device = db.get(ScanDevice, link.device_id)
+    latest = latest_result(db, device.id)
+    return {"id": device.id, "hostname": device.hostname, "matched_by": link.matched_by,
+            "ip_address": latest.ip_address if latest else None,
+            "outcome": latest.outcome if latest else None,
+            "last_seen": latest.scanned_at if latest else None}
+
+
 def has_deep_data(device: ScanDevice) -> bool:
     """Thiết bị đã từng quét sâu được (cùng điều kiện với `scan_results.deep_report`)."""
     return device.identity is not None or device.os is not None or device.compute is not None

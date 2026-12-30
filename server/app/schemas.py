@@ -449,6 +449,9 @@ class InventoryOut(OutModel):
     first_seen: datetime | None
     last_seen: datetime | None
     agent: AgentBrief | None  # agent đang báo cáo cho tài sản này, nếu còn
+    # Thiết bị do quét mạng phát hiện đang gắn với tài sản này, nếu có. Có cả agent thì dữ liệu
+    # kỹ thuật là của agent (agent thắng quét mạng), quét mạng chỉ đẩy thời điểm thấy gần nhất.
+    scan_device: "ScanDeviceSource | None" = None
     # Serial máy tự báo khác serial người nhập: có thể đã gắn nhầm máy hoặc nhập sai serial
     serial_differs: bool
     software: list[SoftwareOut]
@@ -944,6 +947,10 @@ class ScanResultOut(BaseModel):
     scanned_at: datetime
     message: str | None
     device: ScanDeviceBrief
+    # Trạng thái HIỆN TẠI của thiết bị: đã gắn với một tài sản hay đang chờ xác nhận. `asset` chỉ
+    # có khi người xem có quyền asset.view_all (mã và tên tài sản không thuộc quyền scan.view).
+    link_state: Literal["linked", "pending"]
+    asset: AssetRef | None = None
     # Trạng thái HIỆN TẠI của khóa máy chủ SSH của thiết bị (không phải lúc phiên chạy)
     ssh_key_approved: str | None
     ssh_key_pending: str | None
