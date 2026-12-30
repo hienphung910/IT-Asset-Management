@@ -16,6 +16,7 @@ TaiLieuYeuCauHeThong.md
 KhungHeThong.md
 CLAUDE.md
 /docs/
+/mockup
 
 # Agent đóng gói: sinh lại bằng python agent/build.py
 server/agent/build/
