@@ -194,11 +194,28 @@ def _sync_software(db: Session, asset: Asset, software: list[dict]) -> None:
     )
 
 
+# Phần dữ liệu kỹ thuật của asset mà hai nguồn tự động cùng ghi
+_TECHNICAL = [*_COLUMNS, "hardware", "first_seen", "last_seen"]
+
+
+def _lock_technical(db: Session, asset: Asset) -> None:
+    """Khóa dòng asset và đọc lại phần dữ liệu kỹ thuật của nó trước khi agent ghi.
+
+    Phiên quét cũng ghi phần này (scan_merge khóa dòng asset rồi mới xét "tài sản đã có agent
+    chưa"). Báo cáo của agent tới đúng lúc một phiên quét đang ghi mà không chờ thì sai ở hai
+    chỗ: asset_software giữ lẫn dòng của cả hai nguồn, và cột nào agent báo trống thì vẫn mang
+    giá trị quét mạng vừa ghi (SQLAlchemy so với giá trị đã nạp từ trước, thấy "không đổi" nên
+    không UPDATE). Chỉ đọc lại các cột kỹ thuật: thay đổi chưa flush ở cột khác (mã tài sản vừa
+    sinh trong add_asset) phải còn nguyên. SQLite bỏ qua FOR UPDATE."""
+    db.refresh(asset, attribute_names=_TECHNICAL, with_for_update=True)
+
+
 def apply_report(db: Session, asset: Asset, agent: Agent) -> None:
     """Chép báo cáo gần nhất của agent vào phần dữ liệu kỹ thuật của tài sản."""
     report = agent.report
     if not report:  # agent vừa kết nạp, chưa báo cáo lần nào
         return
+    _lock_technical(db, asset)
     for column in _COLUMNS:
         setattr(asset, column, report.get(column))
     asset.hardware = hardware_of(report)

@@ -354,6 +354,42 @@ class WriteTests(MergeTestCase):
         self.assertEqual(after, before)  # kể cả first_seen
         self.assertEqual(self.asset_software(asset), software)
 
+    def test_agent_linking_right_after_a_scan_wrote_leaves_nothing_of_the_scan(self):
+        """Request của agent đã nạp tài sản TRƯỚC khi phiên quét commit (hai transaction chạy
+        chồng nhau). Khi agent ghi, nó phải đọc lại dòng asset: cột nào agent báo trống thì về
+        trống, không giữ giá trị quét mạng vừa ghi. Trên MySQL bước đọc lại này còn khóa dòng
+        (tests/test_scan_contention.py)."""
+        sn, mac = serial(), rand_mac()
+        asset = self.make_asset(serial_number=sn)
+        other = self.Session()
+        self.addCleanup(other.close)
+        stale = other.get(Asset, asset.id)
+        self.assertIsNone(stale.os_version)
+
+        self.deep_host(1, mac=mac, serial_number=sn, hostname="quet-" + rand(), os_name="Ubuntu",
+                       os_version="22.04", software=[{"name": "chi-quet-thay", "version": "9"}])
+        self.scan(1)
+        self.assert_linked(1, asset, "serial")
+        self.assertEqual(self.snapshot(asset)["os_version"], "22.04")
+
+        code = EnrollmentCode(name="Mã " + rand(), code_hash=rand(16), hint="ITAM-xxxx", created_by_id=self.user.id)
+        other.add(code)
+        other.flush()
+        agent = Agent(token_hash=rand(16), enrollment_code_id=code.id, hostname="agent-" + rand(),
+                      enrolled_at=datetime.now(), last_seen=datetime.now(),
+                      report={"hostname": "agent-" + rand(), "serial_number": sn, "os_name": "Ubuntu"},
+                      software=[{"name": "chi-agent-thay", "version": "1"}])
+        other.add(agent)
+        inventory.link(other, agent, stale, "serial")
+        other.commit()
+
+        after = self.snapshot(asset)
+        self.assertEqual((after["hostname"], after["os_name"], after["os_version"], after["mac_address"]),
+                         (agent.report["hostname"], "Ubuntu", None, None))
+        self.assertEqual([(name, version) for _, name, version in self.asset_software(asset)],
+                         [("chi-agent-thay", "1")])
+        self.assertEqual({k: after[k] for k in MANAGED}, {k: getattr(asset, k) for k in MANAGED})
+
     def test_last_seen_never_moves_backwards(self):
         sn = serial()
         future = datetime.now().replace(microsecond=0) + timedelta(days=1)
