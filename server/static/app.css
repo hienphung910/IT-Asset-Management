@@ -366,6 +366,9 @@
   td.target-schedule { min-width: 130px; }
   td.target-next { min-width: 84px; }
   td.target-next > .mono { display: inline-block; }
+  /* Bảng Nhật ký thay đổi cuối màn: tên và giá trị trước / sau (tới 255 ký tự, có thể không có khoảng trắng) xuống hàng trong ô, không đẩy bảng rộng ra */
+  td.target-log-object { min-width: 120px; max-width: 260px; overflow-wrap: anywhere; }
+  td.target-log-detail { min-width: 220px; max-width: 520px; font-size: 13px; overflow-wrap: anywhere; }
   details.more summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 2px 0; }
   ol.cred-order { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; }
   ol.cred-order-edit { gap: 0; max-width: 720px; }

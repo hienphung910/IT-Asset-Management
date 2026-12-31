@@ -25,8 +25,8 @@ from ..models import (
 )
 from ..permissions import AGENT_LINK, AGENT_MANAGE, ASSET_WRITE, VIEW_ALL
 from ..schemas import (
-    AgentAuditLogPage, AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn,
-    EnrollmentCodeIn, EnrollmentCodeOut,
+    AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn, EnrollmentCodeIn,
+    EnrollmentCodeOut, TypedAuditLogPage,
 )
 from ..services import audit, custody, inventory
 from ..services.auth import hash_token, require_perm
@@ -261,15 +261,12 @@ def list_agents(db: Session = Depends(get_db)):
 
 
 # Khai báo trước "/agents/{agent_id}" để đường dẫn này không bị hiểu là một id
-@router.get("/agents/audit-log", response_model=AgentAuditLogPage, dependencies=[CAN_MANAGE])
+@router.get("/agents/audit-log", response_model=TypedAuditLogPage, dependencies=[CAN_MANAGE])
 def agent_audit_log(limit: int = Query(20, ge=1, le=200), offset: int = Query(0, ge=0),
                     db: Session = Depends(get_db)):
     """Nhật ký thu hồi agent và thu hồi mã kết nạp, mới nhất trước. Tên của đối tượng lấy từ chính
     dòng nhật ký (trường name), nên agent hay mã đã bị xóa vẫn hiện tên."""
-    mine = AuditLog.object_type.in_(AUDITED)
-    total = db.scalar(select(func.count()).select_from(AuditLog).where(mine))
-    logs = db.scalars(select(AuditLog).where(mine).order_by(AuditLog.id.desc())
-                      .limit(limit).offset(offset)).all()
+    logs, total = audit.read_page(db, AUDITED, limit, offset)
     existing = {}
     for object_type, model in AUDITED.items():
         ids = {log.object_id for log in logs if log.object_type == object_type}
@@ -281,12 +278,8 @@ def agent_audit_log(limit: int = Query(20, ge=1, le=200), offset: int = Query(0,
                 return change.new_value or change.old_value
         return None
 
-    items = [{
-        "id": log.id, "created_at": log.created_at, "actor": log.actor, "actor_ip": log.actor_ip,
-        "action": log.action, "object_type": log.object_type, "object_id": log.object_id,
-        "object_name": name_of(log), "object_deleted": log.object_id not in existing[log.object_type],
-        "changes": log.changes,
-    } for log in logs]
+    items = [audit.row(log, name=name_of(log), deleted=log.object_id not in existing[log.object_type])
+             for log in logs]
     return {"items": items, "total": total}
 
 

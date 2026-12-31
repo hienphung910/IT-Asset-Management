@@ -3,6 +3,9 @@
 Không hàm nào ở đây tự commit: người gọi ghi nhật ký trong cùng transaction với thay đổi, nên
 không có thay đổi nào thiếu nhật ký và không có dòng nhật ký nào cho một thay đổi bị hủy.
 Nhật ký chỉ có thêm, không có hàm sửa hay xóa.
+
+Phần đọc cho các bảng nhật ký trên giao diện (read_page, object_names, row) dùng chung cho ba màn:
+Thông tin xác thực, Agent, Mục tiêu và lịch quét. Đọc nhật ký không ghi dòng nào.
 """
 from datetime import datetime
 
@@ -93,3 +96,36 @@ def last_known_names(db: Session, object_type: str, object_ids: set[int]) -> dic
         if object_id not in names and (new or old):
             names[object_id] = new or old
     return names
+
+
+# ---------- Đọc nhật ký cho các bảng trên giao diện ----------
+
+def read_page(db: Session, object_types, limit: int, offset: int) -> tuple[list[AuditLog], int]:
+    """Một trang nhật ký của các loại đối tượng đã cho, mới nhất trước, kèm tổng số dòng của các
+    loại đó. Chỉ lọc theo loại đối tượng: nhật ký của loại khác không bao giờ lẫn vào."""
+    mine = AuditLog.object_type.in_(list(object_types))
+    total = db.scalar(select(func.count()).select_from(AuditLog).where(mine))
+    logs = db.scalars(select(AuditLog).where(mine).order_by(AuditLog.id.desc())
+                      .limit(limit).offset(offset)).all()
+    return logs, total
+
+
+def object_names(db: Session, object_type: str, object_ids: set[int], name_column) -> tuple[dict[int, str], set[int]]:
+    """Tên để gọi các đối tượng của MỘT loại: tên hiện tại (cột `name_column` của bảng đối tượng),
+    còn đối tượng đã bị xóa thì lấy tên cuối cùng ghi trong nhật ký. Trả (tên theo id, các id đã bị
+    xóa). Hai loại đối tượng đánh số riêng nên trùng id được: gọi hàm này riêng cho từng loại."""
+    if not object_ids:
+        return {}, set()
+    id_column = name_column.class_.id
+    current = dict(db.execute(select(id_column, name_column).where(id_column.in_(object_ids))).all())
+    deleted = object_ids - set(current)
+    return {**last_known_names(db, object_type, deleted), **current}, deleted
+
+
+def row(log: AuditLog, *, name: str | None, deleted: bool) -> dict:
+    """Một dòng nhật ký theo hình dạng các schema *AuditLogOut trả ra."""
+    return {
+        "id": log.id, "created_at": log.created_at, "actor": log.actor, "actor_ip": log.actor_ip,
+        "action": log.action, "object_type": log.object_type, "object_id": log.object_id,
+        "object_name": name, "object_deleted": deleted, "changes": log.changes,
+    }

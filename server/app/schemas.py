@@ -660,22 +660,23 @@ class AuditLogPage(BaseModel):
     total: int
 
 
-class AgentAuditLogOut(OutModel):
-    """Một dòng nhật ký của trang Agent (NV-1.2.1): thu hồi agent hoặc thu hồi mã kết nạp."""
+class TypedAuditLogOut(OutModel):
+    """Một dòng nhật ký ở bảng gồm nhiều loại đối tượng: trang Agent (NV-1.2.1: thu hồi agent hoặc
+    thu hồi mã kết nạp) và màn Mục tiêu và lịch quét (NV-1.1.2: mục tiêu hoặc dòng loại trừ)."""
     id: int
     created_at: datetime
     actor: ActorOut | None     # trống = hệ thống
     actor_ip: str | None
     action: str
-    object_type: str           # agent / enrollment_code
+    object_type: str           # agent / enrollment_code, hoặc scan_target / scan_exclusion
     object_id: int
-    object_name: str | None    # tên máy hoặc tên gợi nhớ của mã, đúng như dòng nhật ký đã ghi
+    object_name: str | None    # tên để gọi đối tượng; đối tượng đã xóa thì tên cuối cùng nhật ký ghi
     object_deleted: bool
     changes: list[AuditChangeOut]
 
 
-class AgentAuditLogPage(BaseModel):
-    items: list[AgentAuditLogOut]
+class TypedAuditLogPage(BaseModel):
+    items: list[TypedAuditLogOut]
     total: int
 
 
