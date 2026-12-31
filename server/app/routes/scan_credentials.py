@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import (
     AUDIT_CREATE, AUDIT_DELETE, AUDIT_SCAN_CREDENTIAL, AUDIT_TEST, AUDIT_UPDATE, AUDIT_USE, AUDIT_VIEW,
-    CRED_KINDS_WITH_ACCOUNT, CRED_SNMP_V3, CRED_SSH, AuditLog, ScanCredential,
+    CRED_KINDS_WITH_ACCOUNT, CRED_SNMP_V3, CRED_SSH, ScanCredential,
     ScanCredentialAccount, ScanCredentialSecret, ScanCredentialSnmpV3, ScanCredentialTest,
     ScanExclusion, ScanTarget, ScanTargetCredential, User,
 )
@@ -137,24 +137,14 @@ def credential_audit_log(limit: int = Query(20, ge=1, le=200), offset: int = Que
                          db: Session = Depends(get_db)):
     """Nhật ký truy cập thông tin xác thực, mới nhất trước. Bộ đã xóa vẫn hiện tên: lấy từ chính
     nhật ký (dòng xóa ghi name: X → trống)."""
-    mine = AuditLog.object_type == AUDIT_SCAN_CREDENTIAL
-    total = db.scalar(select(func.count()).select_from(AuditLog).where(mine))
-    logs = db.scalars(select(AuditLog).where(mine).order_by(AuditLog.id.desc())
-                      .limit(limit).offset(offset)).all()
-    ids = {log.object_id for log in logs}
-    current = dict(db.execute(select(ScanCredential.id, ScanCredential.name)
-                              .where(ScanCredential.id.in_(ids))).all()) if ids else {}
-    deleted = audit.last_known_names(db, AUDIT_SCAN_CREDENTIAL, ids - set(current))
+    logs, total = audit.read_page(db, [AUDIT_SCAN_CREDENTIAL], limit, offset)
+    names, deleted = audit.object_names(db, AUDIT_SCAN_CREDENTIAL, {log.object_id for log in logs},
+                                        ScanCredential.name)
     test_ids = [log.id for log in logs if log.action == AUDIT_TEST]
     tests = {t.audit_log_id: t for t in db.scalars(
         select(ScanCredentialTest).where(ScanCredentialTest.audit_log_id.in_(test_ids)))} if test_ids else {}
-    items = [{
-        "id": log.id, "created_at": log.created_at, "actor": log.actor, "actor_ip": log.actor_ip,
-        "action": log.action, "object_id": log.object_id,
-        "object_name": current.get(log.object_id) or deleted.get(log.object_id),
-        "object_deleted": log.object_id not in current,
-        "changes": log.changes, "test": tests.get(log.id),
-    } for log in logs]
+    items = [{**audit.row(log, name=names.get(log.object_id), deleted=log.object_id in deleted),
+              "test": tests.get(log.id)} for log in logs]
     return {"items": items, "total": total}
 
 

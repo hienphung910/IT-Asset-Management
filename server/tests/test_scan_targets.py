@@ -1023,6 +1023,10 @@ class ScanTargetApiTests(unittest.TestCase):
         status, exclusions = self.auditor.call("GET", "/api/scan-exclusions")
         self.assertEqual(status, 200)
         self.assertIn(exclusion["id"], [x["id"] for x in exclusions])
+        status, log = self.auditor.call("GET", "/api/scan-targets/audit-log")  # nhật ký thay đổi: đọc được
+        self.assertEqual(status, 200, log)
+        self.assertEqual(log["items"][0]["object_type"], "scan_exclusion")
+        self.assertEqual(log["items"][0]["object_id"], exclusion["id"])
 
         cred_id = self.creds["winrm"]["id"]
         refused = (
@@ -1055,6 +1059,7 @@ class ScanTargetApiTests(unittest.TestCase):
             ("GET", "/api/scan-targets", None),
             ("GET", f"/api/scan-targets/{target['id']}", None),
             ("GET", "/api/scan-targets/credential-options", None),
+            ("GET", "/api/scan-targets/audit-log", None),
             ("GET", "/api/scan-exclusions", None),
             ("POST", "/api/scan-targets", self.body()),
             ("PUT", f"/api/scan-targets/{target['id']}", self.body(name=target["name"])),

@@ -2,8 +2,9 @@
 
 Route đọc cần quyền scan.view, route ghi cần scan.manage; quyền gắn ở từng route, không dựa vào
 việc hai quyền đang nằm chung vai trò. Mỗi thao tác ghi sinh một dòng audit_log trong cùng
-transaction. Ở đây không tạo phiên quét và không gọi mạng: địa chỉ chỉ được kiểm tra cú pháp
-(schemas.ScanTargetIn), không hỏi DNS.
+transaction; người có scan.view đọc lại các dòng đó ở GET /api/scan-targets/audit-log. Ở đây không
+tạo phiên quét và không gọi mạng: địa chỉ chỉ được kiểm tra cú pháp (schemas.ScanTargetIn), không
+hỏi DNS.
 
 Về bộ thông tin xác thực, các route này chỉ trả id, tên và loại (ScanCredentialBrief): đủ để
 Kiểm toán biết mục tiêu dùng bộ nào, và để người có scan.manage chọn bộ khi sửa mục tiêu mà
@@ -11,7 +12,7 @@ không cần scan.credential.manage. Không route nào ở đây đọc bảng b
 """
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -25,7 +26,7 @@ from ..permissions import SCAN_MANAGE, SCAN_VIEW
 from ..scanner import DEFAULT_LIMIT, check_address, count_addresses
 from ..schemas import (
     ScanCredentialBrief, ScanExclusionIn, ScanExclusionOut, ScanTargetEnabledIn, ScanTargetIn,
-    ScanTargetOut,
+    ScanTargetOut, TypedAuditLogPage,
 )
 from ..services import audit, scan_runs, scan_schedule, scan_targets
 from ..services.auth import require_perm
@@ -35,6 +36,9 @@ can_manage = require_perm(SCAN_MANAGE)
 router = APIRouter(prefix="/api", tags=["scan-targets"])
 
 CHANGED_MEANWHILE = "Dữ liệu vừa bị người khác thay đổi. Tải lại trang rồi thử lại."
+# Hai loại đối tượng của bảng "Nhật ký thay đổi" và cột mang tên của từng loại (dòng loại trừ không
+# có tên: địa chỉ đóng vai tên, như chính nhật ký đã ghi)
+AUDITED = {AUDIT_SCAN_TARGET: ScanTarget.name, AUDIT_SCAN_EXCLUSION: ScanExclusion.address}
 
 
 def _now() -> datetime:
@@ -163,6 +167,25 @@ def credential_options(db: Session = Depends(get_db), _: User = Depends(can_mana
     scan.manage, không cần scan.credential.manage, và không ghi dòng "view" vào nhật ký: ở đây
     không có gì của bộ được xem ngoài tên và loại."""
     return db.scalars(select(ScanCredential).order_by(ScanCredential.name)).all()
+
+
+# Khai báo trước "/scan-targets/{target_id}", cùng lý do
+@router.get("/scan-targets/audit-log", response_model=TypedAuditLogPage)
+def target_audit_log(limit: int = Query(20, ge=1, le=200), offset: int = Query(0, ge=0),
+                     db: Session = Depends(get_db), _: User = Depends(can_view)):
+    """Nhật ký thay đổi của mục tiêu quét và danh sách loại trừ, mới nhất trước. Chỉ đọc: gọi route
+    này không ghi dòng nhật ký nào. Chỉ có hai loại đối tượng trong AUDITED; nhật ký của thông tin
+    xác thực và nhật ký duyệt khóa máy chủ SSH không nằm ở đây. Mục tiêu hay dòng loại trừ đã xóa
+    vẫn hiện tên: lấy từ chính nhật ký (dòng xóa ghi name: X → trống)."""
+    logs, total = audit.read_page(db, AUDITED, limit, offset)
+    # Mục tiêu và dòng loại trừ đánh số riêng nên trùng id được: tên và "đã xóa" xét theo từng loại
+    names, deleted = {}, {}
+    for object_type, name_column in AUDITED.items():
+        ids = {log.object_id for log in logs if log.object_type == object_type}
+        names[object_type], deleted[object_type] = audit.object_names(db, object_type, ids, name_column)
+    items = [audit.row(log, name=names[log.object_type].get(log.object_id),
+                       deleted=log.object_id in deleted[log.object_type]) for log in logs]
+    return {"items": items, "total": total}
 
 
 @router.get("/scan-targets/{target_id}", response_model=ScanTargetOut)

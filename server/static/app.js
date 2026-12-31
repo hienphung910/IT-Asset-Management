@@ -1302,16 +1302,13 @@ function agentDetail(d) {
 // agent.manage gọi được API này. Loại đối tượng: cùng mã với AUDIT_AGENT / AUDIT_ENROLLMENT_CODE
 // trong app/models.py.
 const AGENT_LOG_OBJECTS = { agent: "agent", enrollment_code: "mã kết nạp" };
-const AGENT_LOG_SIZE = 20;
-let agentLogOffset = 0;  // trang đang xem của bảng nhật ký
 
 // Ô "Đối tượng": tên do chính dòng nhật ký mang theo (tên máy là chuỗi do máy tự báo), nên agent
 // hay mã đã bị xóa vẫn hiện tên, kèm "(đã xóa)"
 function agentLogObject(l) {
   const name = l.object_name
     || (l.object_type === "agent" ? `agent số ${l.object_id}` : `Mã số ${l.object_id}`);
-  return `<span${l.object_type === "agent" ? ` class="mono"` : ""}>${esc(name)}</span>${
-    l.object_deleted ? ` <span class="muted">(đã xóa)</span>` : ""}`;
+  return `<span${l.object_type === "agent" ? ` class="mono"` : ""}>${esc(name)}</span>${deletedMark(l)}`;
 }
 
 // Ô "Chi tiết": tài sản mà agent đang gắn lúc bị thu hồi
@@ -1322,38 +1319,15 @@ function agentLogDetail(l) {
     : `<span class="muted">Lúc thu hồi chưa gắn với tài sản nào</span>`;
 }
 
-async function refreshAgentLog() {
-  const page = await api(`/agents/audit-log?limit=${AGENT_LOG_SIZE}&offset=${agentLogOffset}`);
-  const rows = document.getElementById("agent-log");
-  if (!rows) return;  // đã sang trang khác trong lúc chờ
-  if (!page.items.length && agentLogOffset > 0) {  // trang đang xem không còn dòng nào
-    agentLogOffset = 0;
-    return refreshAgentLog();
-  }
-  rows.innerHTML = page.items.map(l => `
-    <tr>
-      <td class="mono muted">${esc(fmtDate(l.created_at))}</td>
-      <td>${l.actor ? `${esc(l.actor.full_name)}<div class="cell-sub mono">${esc(l.actor.username)}</div>` : `<span class="muted">Hệ thống</span>`}</td>
+// Trạng thái và cách vẽ của bảng, cho refreshAuditLog (phần dùng chung của ba bảng nhật ký)
+const AGENT_LOG = {
+  url: "/agents/audit-log", id: "agent-log", size: 20, offset: 0,
+  empty: "Chưa có dòng nhật ký nào. Mỗi lần thu hồi một agent hoặc một mã kết nạp sẽ để lại một dòng ở đây.",
+  cells: l => `
       <td>${esc([AUDIT_ACTIONS[l.action] || l.action, AGENT_LOG_OBJECTS[l.object_type] || l.object_type].join(" "))}</td>
       <td class="wrap agent-log-object">${agentLogObject(l)}</td>
-      <td class="wrap agent-log-detail">${agentLogDetail(l)}</td>
-      <td class="mono muted">${l.actor_ip ? esc(l.actor_ip) : "Không rõ"}</td>
-    </tr>`).join("") || emptyRow(6, "Chưa có dòng nhật ký nào. Mỗi lần thu hồi một agent hoặc một mã kết nạp sẽ để lại một dòng ở đây.");
-
-  const foot = document.getElementById("agent-log-foot");
-  const from = page.total ? agentLogOffset + 1 : 0;
-  const pages = Math.max(1, Math.ceil(page.total / AGENT_LOG_SIZE));
-  const current = Math.floor(agentLogOffset / AGENT_LOG_SIZE) + 1;
-  foot.innerHTML = `
-    <span>Hiển thị ${from}-${agentLogOffset + page.items.length} trong ${page.total}</span>
-    <div class="pager">
-      <button class="btn btn-sm" id="agent-log-prev" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
-      <span>Trang ${current}/${pages}</span>
-      <button class="btn btn-sm" id="agent-log-next" ${current >= pages ? "disabled" : ""}>Trang sau</button>
-    </div>`;
-  foot.querySelector("#agent-log-prev").onclick = () => { agentLogOffset -= AGENT_LOG_SIZE; refreshAgentLog().catch(showError); };
-  foot.querySelector("#agent-log-next").onclick = () => { agentLogOffset += AGENT_LOG_SIZE; refreshAgentLog().catch(showError); };
-}
+      <td class="wrap agent-log-detail">${agentLogDetail(l)}</td>`,
+};
 
 // shownCode: mã kết nạp cần hiện kèm các lệnh cài đã điền sẵn mã (mã vừa tạo, hoặc mã bấm
 // "Lệnh cài" ở bảng Mã kết nạp). Không có thì các lệnh nằm trong mục thu gọn, chừa chỗ điền mã.
@@ -1623,7 +1597,7 @@ sudo python3 itam_agent.py run</pre>`;
       } else if (act === "revoke") {
         if (!confirm(`Thu hồi agent trên máy ${name}? Từ giờ báo cáo của nó bị từ chối; muốn dùng lại phải kết nạp lại bằng một mã kết nạp.`)) return;
         await api(`/agents/${id}/revoke`, { method: "POST" });
-        agentLogOffset = 0;  // dòng nhật ký vừa ghi nằm ở trang đầu
+        AGENT_LOG.offset = 0;  // dòng nhật ký vừa ghi nằm ở trang đầu
         toast(`Đã thu hồi agent trên máy ${name}`);
       } else if (act === "delete") {
         await api(`/agents/${id}`, { method: "DELETE" });
@@ -1632,7 +1606,7 @@ sudo python3 itam_agent.py run</pre>`;
         const c = codes.find(x => x.id === id);
         if (!confirm(`Thu hồi mã kết nạp "${c.name}"? Không kết nạp thêm được máy nào bằng mã này. ${c.agent_count} agent đã kết nạp vẫn hoạt động bình thường.`)) return;
         await api(`/enrollment-codes/${id}/revoke`, { method: "POST" });
-        agentLogOffset = 0;
+        AGENT_LOG.offset = 0;
         toast(`Đã thu hồi mã kết nạp "${c.name}"`);
       } else if (act === "delete-code") {
         const c = codes.find(x => x.id === id);
@@ -1647,7 +1621,7 @@ sudo python3 itam_agent.py run</pre>`;
   }));
 
   // Tải sau cùng, khi mọi nút của trang đã gắn sự kiện: nhật ký lỗi thì phần còn lại vẫn dùng được
-  if (canManage) await refreshAgentLog();
+  if (canManage) await refreshAuditLog(AGENT_LOG);
 }
 
 // Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn"), dùng chung cho
@@ -1822,8 +1796,61 @@ const CRED_LOG_FIELDS = {
   name: "Tên", kind: "Loại", username: "Tài khoản", auth_protocol: "Thuật toán xác thực",
   priv_protocol: "Mã hóa", secret: "Giá trị bí mật",
 };
-const CRED_LOG_SIZE = 20;
-let credLogOffset = 0;  // trang đang xem của bảng nhật ký
+
+// Phần dùng chung của ba bảng nhật ký kiểm toán (Thông tin xác thực, Agent, Mục tiêu và lịch quét):
+// sáu cột Thời điểm, Người thao tác, ba ô riêng của từng bảng, Từ địa chỉ; mới nhất trước, có phân
+// trang. `log` giữ trạng thái và cách vẽ của một bảng:
+//   url     đường dẫn API đọc (trả {items, total})
+//   id      id của <tbody>; hàng phân trang là phần tử có id `${id}-foot`
+//   size    số dòng mỗi trang
+//   offset  trang đang xem, giữ nguyên khi màn hình vẽ lại
+//   cells   hàm (dòng nhật ký) → HTML của ba ô giữa: Hành động, Đối tượng, Chi tiết
+//   empty   câu hiện khi chưa có dòng nào
+// Mọi giá trị trong một dòng nhật ký (tên, giá trị trước và sau) là chuỗi do người dùng hoặc máy
+// bị quản lý đưa vào: hàm `cells` phải cho chúng qua esc().
+async function refreshAuditLog(log) {
+  const page = await api(`${log.url}?limit=${log.size}&offset=${log.offset}`);
+  const rows = document.getElementById(log.id);
+  if (!rows) return;  // đã sang trang khác trong lúc chờ
+  if (!page.items.length && log.offset > 0) {  // trang đang xem không còn dòng nào
+    log.offset = 0;
+    return refreshAuditLog(log);
+  }
+  rows.innerHTML = page.items.map(l => `
+    <tr>
+      <td class="mono muted">${esc(fmtDate(l.created_at))}</td>
+      <td>${l.actor ? `${esc(l.actor.full_name)}<div class="cell-sub mono">${esc(l.actor.username)}</div>` : `<span class="muted">Hệ thống</span>`}</td>${log.cells(l)}
+      <td class="mono muted">${l.actor_ip ? esc(l.actor_ip) : "Không rõ"}</td>
+    </tr>`).join("") || emptyRow(6, log.empty);
+
+  const foot = document.getElementById(`${log.id}-foot`);
+  const from = page.total ? log.offset + 1 : 0;
+  const pages = Math.max(1, Math.ceil(page.total / log.size));
+  const current = Math.floor(log.offset / log.size) + 1;
+  foot.innerHTML = `
+    <span>Hiển thị ${from}-${log.offset + page.items.length} trong ${page.total}</span>
+    <div class="pager">
+      <button class="btn btn-sm" id="${log.id}-prev" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+      <span>Trang ${current}/${pages}</span>
+      <button class="btn btn-sm" id="${log.id}-next" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+    </div>`;
+  foot.querySelector(`#${log.id}-prev`).onclick = () => { log.offset -= log.size; refreshAuditLog(log).catch(showError); };
+  foot.querySelector(`#${log.id}-next`).onclick = () => { log.offset += log.size; refreshAuditLog(log).catch(showError); };
+}
+
+// Chữ "(đã xóa)" sau tên của một đối tượng không còn trong database
+function deletedMark(l) {
+  return l.object_deleted ? ` <span class="muted">(đã xóa)</span>` : "";
+}
+
+const CRED_LOG = {
+  url: "/scan-credentials/audit-log", id: "cred-log", size: 20, offset: 0,
+  empty: "Chưa có dòng nhật ký nào.",
+  cells: l => `
+      <td>${esc(AUDIT_ACTIONS[l.action] || l.action)}</td>
+      <td class="wrap">${l.object_name ? esc(l.object_name) : `Bộ số ${l.object_id}`}${deletedMark(l)}</td>
+      <td class="wrap cred-changes">${credLogDetail(l)}</td>`,
+};
 
 // Một dòng thay đổi của nhật ký thành chữ. Giá trị bí mật không bao giờ có trong nhật ký, chỉ có "đã đổi".
 // Ô "Chi tiết" của một dòng nhật ký: thay đổi của dòng "Sửa", máy và kết quả của dòng "Thử kết nối",
@@ -1908,40 +1935,7 @@ async function viewScanCredentials() {
     }
     viewScanCredentials().catch(showError);
   };
-  await refreshCredentialLog();
-}
-
-async function refreshCredentialLog() {
-  const page = await api(`/scan-credentials/audit-log?limit=${CRED_LOG_SIZE}&offset=${credLogOffset}`);
-  const rows = document.getElementById("cred-log");
-  if (!rows) return;  // đã sang trang khác trong lúc chờ
-  if (!page.items.length && credLogOffset > 0) {  // trang đang xem không còn dòng nào
-    credLogOffset = 0;
-    return refreshCredentialLog();
-  }
-  rows.innerHTML = page.items.map(l => `
-    <tr>
-      <td class="mono muted">${esc(fmtDate(l.created_at))}</td>
-      <td>${l.actor ? `${esc(l.actor.full_name)}<div class="cell-sub mono">${esc(l.actor.username)}</div>` : `<span class="muted">Hệ thống</span>`}</td>
-      <td>${esc(AUDIT_ACTIONS[l.action] || l.action)}</td>
-      <td class="wrap">${l.object_name ? esc(l.object_name) : `Bộ số ${l.object_id}`}${l.object_deleted ? ` <span class="muted">(đã xóa)</span>` : ""}</td>
-      <td class="wrap cred-changes">${credLogDetail(l)}</td>
-      <td class="mono muted">${l.actor_ip ? esc(l.actor_ip) : "Không rõ"}</td>
-    </tr>`).join("") || emptyRow(6, "Chưa có dòng nhật ký nào.");
-
-  const foot = document.getElementById("cred-log-foot");
-  const from = page.total ? credLogOffset + 1 : 0;
-  const pages = Math.max(1, Math.ceil(page.total / CRED_LOG_SIZE));
-  const current = Math.floor(credLogOffset / CRED_LOG_SIZE) + 1;
-  foot.innerHTML = `
-    <span>Hiển thị ${from}-${credLogOffset + page.items.length} trong ${page.total}</span>
-    <div class="pager">
-      <button class="btn btn-sm" id="cred-log-prev" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
-      <span>Trang ${current}/${pages}</span>
-      <button class="btn btn-sm" id="cred-log-next" ${current >= pages ? "disabled" : ""}>Trang sau</button>
-    </div>`;
-  foot.querySelector("#cred-log-prev").onclick = () => { credLogOffset -= CRED_LOG_SIZE; refreshCredentialLog().catch(showError); };
-  foot.querySelector("#cred-log-next").onclick = () => { credLogOffset += CRED_LOG_SIZE; refreshCredentialLog().catch(showError); };
+  await refreshAuditLog(CRED_LOG);
 }
 
 // Khối "Thử kết nối" của form sửa. Bộ SSH đi hai bước khi máy đích chưa có khóa máy chủ đã duyệt:
@@ -2198,6 +2192,62 @@ function fmtServerMinute(s) {
   return m.date ? `${m.date} ${m.time}` : (s || "");
 }
 
+// Bảng "Nhật ký thay đổi" cuối màn: mọi lần thêm, sửa, bật, tắt, xóa một mục tiêu và thêm, xóa một
+// dòng loại trừ. Ai có scan.view đều đọc được (kể cả Kiểm toán); bảng chỉ để đọc, không có nút nào.
+// Loại đối tượng: cùng mã với AUDIT_SCAN_TARGET / AUDIT_SCAN_EXCLUSION trong app/models.py.
+const TARGET_LOG_OBJECTS = { scan_target: "mục tiêu", scan_exclusion: "dòng loại trừ" };
+// Tên trường (audit_log_change.field) theo từng loại đối tượng. Mục tiêu: các khóa của
+// scan_targets.audit_fields (app/services/scan_targets.py), thêm khóa ở đó thì thêm nhãn ở đây.
+// Dòng loại trừ: địa chỉ được ghi dưới tên trường "name", ghi chú dưới "note" (routes/scan_targets.py).
+const TARGET_LOG_FIELDS = {
+  scan_target: {
+    name: "Tên", enabled: "Trạng thái bật tắt", addresses: "Danh sách địa chỉ",
+    credentials: "Bộ thông tin xác thực theo thứ tự thử", schedule: "Lịch",
+  },
+  scan_exclusion: { name: "Địa chỉ", note: "Ghi chú" },
+};
+
+// Ô "Hành động". Bật / tắt không phải là một hành động riêng trong nhật ký: đó là dòng "update" chỉ
+// đổi trường enabled (PUT /scan-targets/{id}/enabled), giá trị "bật" / "tắt" do
+// scan_targets.audit_fields viết.
+function targetLogAction(l) {
+  const only = l.action === "update" && l.changes.length === 1 && l.changes[0].field === "enabled"
+    ? l.changes[0].new_value : null;
+  const verb = only === "bật" ? "Bật" : only === "tắt" ? "Tắt" : AUDIT_ACTIONS[l.action] || l.action;
+  return `${verb} ${TARGET_LOG_OBJECTS[l.object_type] || l.object_type}`;
+}
+
+// Ô "Đối tượng": tên mục tiêu hoặc địa chỉ của dòng loại trừ; đã xóa thì vẫn hiện tên, kèm "(đã xóa)"
+function targetLogObject(l) {
+  const name = l.object_name
+    || (l.object_type === "scan_exclusion" ? `Dòng loại trừ số ${l.object_id}` : `Mục tiêu số ${l.object_id}`);
+  return `<span${l.object_type === "scan_exclusion" && l.object_name ? ` class="mono"` : ""}>${esc(name)}</span>${deletedMark(l)}`;
+}
+
+// Ô "Thay đổi": từng phần bị đổi kèm giá trị trước và sau. Dòng xóa chỉ ghi tên của đối tượng vừa
+// xóa, đã có ở ô "Đối tượng", nên để trống. Giá trị dài hơn 255 ký tự đã bị cắt lúc ghi (kết thúc
+// bằng "…"); mọi giá trị là chuỗi người dùng nhập nên đi qua esc().
+function targetLogDetail(l) {
+  if (l.action === "delete") return "";
+  const labels = TARGET_LOG_FIELDS[l.object_type] || {};
+  // API trả các thay đổi theo tên trường; hiện theo thứ tự của bảng nhãn (tên trước, lịch sau cùng),
+  // trường chưa có nhãn xuống cuối
+  const order = Object.keys(labels);
+  const rank = c => order.includes(c.field) ? order.indexOf(c.field) : order.length;
+  const show = v => v == null ? `<span class="muted">trống</span>` : esc(v);
+  return [...l.changes].sort((a, b) => rank(a) - rank(b)).map(c =>
+    `<div><span class="muted">${esc(labels[c.field] || c.field)}:</span> ${show(c.old_value)} → ${show(c.new_value)}</div>`).join("");
+}
+
+const TARGET_LOG = {
+  url: "/scan-targets/audit-log", id: "target-log", size: 20, offset: 0,
+  empty: "Chưa có thay đổi nào.",
+  cells: l => `
+      <td>${esc(targetLogAction(l))}</td>
+      <td class="wrap target-log-object">${targetLogObject(l)}</td>
+      <td class="wrap target-log-detail">${targetLogDetail(l)}</td>`,
+};
+
 async function viewScanTargets() {
   const manage = can("scan.manage");
   const [targets, exclusions] = await Promise.all([api("/scan-targets"), api("/scan-exclusions")]);
@@ -2280,8 +2330,17 @@ async function viewScanTargets() {
           </label>
           <button class="btn">Thêm vào danh sách</button>
         </form>` : ""}
+    </section>
+    <section class="panel table-panel">
+      <div class="toolbar"><h2>Nhật ký thay đổi</h2></div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Thời điểm</th><th>Người thao tác</th><th>Hành động</th><th>Đối tượng</th><th>Thay đổi</th><th>Từ địa chỉ</th></tr></thead>
+        <tbody id="target-log"></tbody>
+      </table></div>
+      <div class="table-foot" id="target-log-foot"></div>
     </section>`;
-  if (!manage) return;
+  // Người chỉ có quyền xem (Kiểm toán) vẫn thấy bảng nhật ký; các nút ghi thì không có
+  if (!manage) return refreshAuditLog(TARGET_LOG);
 
   $app.querySelector("#target-rows").onclick = async e => {
     const scan = e.target.closest("[data-run]");
@@ -2292,10 +2351,12 @@ async function viewScanTargets() {
     try {
       if (toggle) {
         await api(`/scan-targets/${t.id}/enabled`, { method: "PUT", body: { enabled: !t.enabled } });
+        TARGET_LOG.offset = 0;  // dòng nhật ký vừa ghi nằm ở trang đầu
         toast(t.enabled ? `Đã tắt mục tiêu "${t.name}"` : `Đã bật mục tiêu "${t.name}"`);
       } else {
         if (!confirm(`Xóa mục tiêu quét "${t.name}"? Địa chỉ và lịch của mục tiêu bị xóa theo; các bộ thông tin xác thực thì còn nguyên.`)) return;
         await api(`/scan-targets/${t.id}`, { method: "DELETE" });
+        TARGET_LOG.offset = 0;
         toast(`Đã xóa mục tiêu quét "${t.name}"`);
       }
     } catch (err) {
@@ -2311,6 +2372,7 @@ async function viewScanTargets() {
     if (!confirm(`Bỏ ${x.address} khỏi danh sách loại trừ? Từ lần quét sau, địa chỉ này sẽ bị quét nếu nằm trong một mục tiêu.`)) return;
     try {
       await api(`/scan-exclusions/${x.id}`, { method: "DELETE" });
+      TARGET_LOG.offset = 0;
       toast(`Đã bỏ ${x.address} khỏi danh sách loại trừ`);
     } catch (err) {
       showError(err);
@@ -2325,12 +2387,16 @@ async function viewScanTargets() {
     if (!checkFields(exclForm, [{ name: "address", label: "địa chỉ", required: true }])) return;
     try {
       const out = await api("/scan-exclusions", { method: "POST", body: { address: exclForm.address.value, note: exclForm.note.value } });
+      TARGET_LOG.offset = 0;
       toast(`Đã thêm ${out.address} vào danh sách loại trừ`);
       viewScanTargets().catch(showError);
     } catch (err) {
       showFormError(exclForm, err);  // tên máy, sai dạng, trùng: báo ngay tại ô Địa chỉ
     }
   };
+
+  // Tải sau cùng, khi mọi nút của trang đã gắn sự kiện: nhật ký lỗi thì phần còn lại vẫn dùng được
+  await refreshAuditLog(TARGET_LOG);
 }
 
 // Form thêm / sửa một mục tiêu. Danh sách bộ để chọn lấy từ /scan-targets/credential-options (chỉ id,
@@ -2579,6 +2645,7 @@ async function viewScanTargetForm(id) {
     try {
       const out = await api(id ? `/scan-targets/${id}` : "/scan-targets", { method: id ? "PUT" : "POST", body });
       toast(id ? `Đã lưu thay đổi của "${out.name}"` : `Đã thêm mục tiêu quét "${out.name}"`);
+      TARGET_LOG.offset = 0;  // về lại danh sách thì bảng nhật ký mở ở trang đầu, nơi có dòng vừa ghi
       location.hash = "#/discovery/targets";
     } catch (err) {
       // Tên ô của server → ô đang hiện trên form
