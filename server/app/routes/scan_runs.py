@@ -13,9 +13,9 @@ from sqlalchemy.orm import Session, selectinload
 
 from ..database import SessionLocal, get_db
 from ..models import ScanDevice, ScanResult, ScanRun, User
-from ..permissions import SCAN_MANAGE, SCAN_VIEW
+from ..permissions import SCAN_MANAGE, SCAN_VIEW, VIEW_ALL, has_permission
 from ..schemas import ScanRunDetailOut, ScanRunOut, ScanRunPage, ScanSshKeyApproveIn, ScanSshKeyOut
-from ..services import audit, scan_results, scan_runs
+from ..services import audit, scan_merge, scan_results, scan_runs
 from ..services.auth import require_perm
 
 can_view = require_perm(SCAN_VIEW)
@@ -70,9 +70,10 @@ def list_runs(target_id: int | None = Query(None), limit: int = Query(50, ge=1, 
 
 
 @router.get("/scan-runs/{run_id}", response_model=ScanRunDetailOut)
-def get_run(run_id: int, db: Session = Depends(get_db), _: User = Depends(can_view)):
-    """Một phiên kèm kết quả từng máy. Khóa máy chủ SSH đã duyệt / đang chờ duyệt là trạng thái
-    hiện tại của thiết bị, không phải lúc phiên chạy."""
+def get_run(run_id: int, db: Session = Depends(get_db), user: User = Depends(can_view)):
+    """Một phiên kèm kết quả từng máy. Khóa máy chủ SSH đã duyệt / đang chờ duyệt, và việc thiết
+    bị đã gắn với tài sản hay chưa, là trạng thái hiện tại của thiết bị, không phải lúc phiên
+    chạy. Tài sản đã gắn chỉ nêu ra cho người có asset.view_all."""
     run = _get_run(db, run_id)
     results = db.scalars(
         select(ScanResult).where(ScanResult.run_id == run.id)
@@ -80,12 +81,15 @@ def get_run(run_id: int, db: Session = Depends(get_db), _: User = Depends(can_vi
                  selectinload(ScanResult.device).selectinload(ScanDevice.ssh_key),
                  selectinload(ScanResult.device).selectinload(ScanDevice.ssh_key_seen))).all()
     out = scan_runs.out(run, scan_runs.counts(db, [run.id])[run.id])
+    links = scan_merge.result_links(db, [r.device_id for r in results],
+                                    with_assets=has_permission(user.role, VIEW_ALL))
     out["results"] = [{
         "id": r.id, "ip_address": r.ip_address, "outcome": r.outcome, "protocol": r.protocol,
         "scanned_at": r.scanned_at, "message": r.note.message if r.note is not None else None,
         "device": r.device,
         "ssh_key_approved": r.device.ssh_key.fingerprint if r.device.ssh_key is not None else None,
         "ssh_key_pending": r.device.ssh_key_seen.fingerprint if r.device.ssh_key_seen is not None else None,
+        **links[r.device_id],
     } for r in sorted(results, key=_ip_key)]
     return out
 

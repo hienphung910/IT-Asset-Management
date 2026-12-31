@@ -14,7 +14,9 @@ from sqlalchemy.exc import OperationalError
 from . import config
 from .config import SERVER_DIR
 from .database import init_db
-from .routes import agents, assets, auth, catalog, scan_credentials, scan_runs, scan_targets
+from .routes import (
+    agents, assets, auth, catalog, notifications, scan_credentials, scan_devices, scan_runs, scan_targets, software,
+)
 from .services import scan_secrets
 from .services.custody import BusinessError
 
@@ -98,6 +100,9 @@ app.include_router(agents.router)
 app.include_router(scan_credentials.router)
 app.include_router(scan_targets.router)
 app.include_router(scan_runs.router)
+app.include_router(scan_devices.router)
+app.include_router(software.router)
+app.include_router(notifications.router)
 
 # Web UI (đặt cuối cùng để không che các đường dẫn /api và /docs)
 app.mount("/", NoCacheStaticFiles(directory=SERVER_DIR / "static", html=True), name="static")

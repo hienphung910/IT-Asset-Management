@@ -99,6 +99,9 @@
      - Một đường dẫn có cả màn thật lẫn màn mẫu thì màn thật thắng; #/mau/<đường dẫn> mở bản mẫu. */
   M.user = null;
   M.counts = {};                                      // số đếm thật cạnh mục menu thật, do app.js đặt
+  /* Thông báo thật cho cái chuông ở thanh trên, do app.js đặt từ /api/notifications rồi gọi M.syncChrome().
+     Mỗi dòng: { id, title, body, at, href, read, tone }; khung chỉ vẽ, mọi chữ đều qua M.esc(). */
+  M.notify = { unread: 0, items: [] };
   M.hooks = { login() {}, logout() {}, open() {} };   // app.js gán: vẽ màn đăng nhập, đăng xuất, mở một màn thật
   /* Vai trò của server (permissions.py) ứng với vai trò nào của màn mẫu */
   const ROLE_OF = { admin: "admin", infra: "infra", manager: "asset", helpdesk: "helpdesk", auditor: "audit", enduser: "employee" };
@@ -144,7 +147,7 @@
   M.NAV = [
     { group: "Tổng quan", items: [
       { path: "dashboard", label: "Dashboard", icon: "home", roles: STAFF },
-      { path: "notifications", label: "Thông báo", icon: "bell", roles: ALL, count: cnt(() => M.myNotifications().filter((n) => !n.read).length) },
+      { path: "notifications", label: "Thông báo", icon: "bell", roles: ALL, real: true, count: () => M.counts.notifications || 0 },
     ] },
     { group: "Cổng nhân viên", items: [
       { path: "portal", label: "Trang của tôi", icon: "home", roles: ["employee"] },
@@ -168,6 +171,7 @@
     ] },
     { group: "Phát hiện & kiểm kê sâu", items: [
       { path: "agents", label: "Agent & máy chờ", icon: "radar", roles: STAFF, real: true, perm: "asset.view_all" },
+      { path: "discovery/devices", label: "Thiết bị quét", icon: "monitor", roles: STAFF, real: true, perm: "asset.view_all" },
       { path: "discovery/targets", label: "Mục tiêu & lịch quét", icon: "target", roles: ["admin", "infra", "audit"], real: true, perm: "scan.view" },
       { path: "discovery/runs", label: "Phiên quét", icon: "activity", roles: ["admin", "infra", "audit"], real: true, perm: "scan.view" },
       { path: "discovery/credentials", label: "Thông tin xác thực", icon: "key", roles: ["admin", "infra"], real: true, perm: "scan.credential.manage" },
@@ -178,7 +182,7 @@
       { path: "discovery/unseen", label: "Lâu không thấy", icon: "eyeoff", roles: STAFF },
     ] },
     { group: "Phần mềm & rủi ro", items: [
-      { path: "software", label: "Danh mục phần mềm", icon: "grid", roles: ["admin", "infra", "audit"] },
+      { path: "software", label: "Phần mềm", icon: "grid", roles: ["admin", "infra", "audit"], real: true, perm: "asset.view_all" },
       { path: "licenses", label: "Bản quyền", icon: "key", roles: STAFF },
       { path: "licenses/compliance", label: "Đối chiếu bản quyền", icon: "scale", roles: STAFF },
       { path: "vulns", label: "Lỗ hổng bảo mật", icon: "shield", roles: STAFF, count: cnt(() => M.data.cves.filter((c) => c.severity === "Critical").length), tone: "bad" },
@@ -672,7 +676,8 @@
   }
 
   /* Ở màn thật, khung không hiện gì lấy từ dữ liệu mẫu: không số đếm của mục mẫu, không ô tìm kiếm toàn cục,
-     không ô chọn đơn vị, không chuông thông báo. Những thứ đó chỉ hiện khi đang ở màn mẫu (dưới dải vàng). */
+     không ô chọn đơn vị. Những thứ đó chỉ hiện khi đang ở màn mẫu (dưới dải vàng). Cái chuông thì có ở cả
+     hai: màn mẫu vẽ thông báo mẫu, màn thật vẽ thông báo thật (M.notify). */
   function sideHtml(def) {
     const active = def.nav;
     const sample = !def.real;
@@ -720,6 +725,20 @@
                 <span class="mark"></span>
                 <span><b>${M.esc(n.title)}</b><span class="sub">${M.esc(n.body)}</span><time>${M.esc(n.at)}</time></span>
               </a>`).join("") : `<p class="pop-empty muted">Không có thông báo nào.</p>`}
+              <a class="pop-foot" href="#/mau/notifications">Xem tất cả thông báo</a>
+            </div>
+          </details>`;
+    /* Chuông của màn thật. Dòng nào cũng mang data-notif-id: app.js bắt lần bấm để đánh dấu đã đọc
+       (không dùng data-act, thuộc tính đó là của màn mẫu). */
+    const real = M.notify;
+    const realPop = `<details class="pop pop-notif">
+            <summary class="icon-btn" aria-label="Thông báo${real.unread ? `, ${real.unread} chưa đọc` : ""}" title="Thông báo">${M.icon("bell")}${real.unread ? `<span class="dot">${real.unread > 99 ? "99+" : real.unread}</span>` : ""}</summary>
+            <div class="pop-panel">
+              <div class="pop-head"><b>Thông báo</b><span class="muted small">${real.unread ? real.unread + " chưa đọc" : "Đã đọc hết"}</span></div>
+              ${real.items.length ? real.items.map((n) => `<a class="pop-item t-${M.esc(n.tone || "mute")} ${n.read ? "" : "unread"}" href="${M.esc(n.href)}" data-notif-id="${M.esc(n.id)}">
+                <span class="mark"></span>
+                <span><b>${M.esc(n.title)}</b><span class="sub">${M.esc(n.body)}</span><time>${M.esc(n.at)}</time></span>
+              </a>`).join("") : `<p class="pop-empty muted">Không có thông báo nào.</p>`}
               <a class="pop-foot" href="#/notifications">Xem tất cả thông báo</a>
             </div>
           </details>`;
@@ -740,7 +759,7 @@
           <span class="spacer"></span>
           ${sample && M.role !== "employee" ? `<select class="unit" data-unit aria-label="Đơn vị đang xem" title="Chỉ thấy dữ liệu của đơn vị được gán">${M.map((M.data.orgUnits || []).filter((x) => x.level < 2), (x) => `<option ${x.id === "u0" ? "selected" : ""}>${"  ".repeat(x.level)}${M.esc(x.name)}</option>`)}</select>` : ""}
           ${themeBtn()}
-          ${sample ? notifPop : ""}
+          ${sample ? notifPop : realPop}
           ${userPop}
         </header>`;
   }
@@ -762,9 +781,11 @@
     const top = document.querySelector(".main-col > .topbar");
     if (!def || !side || !top) return;
     const scroll = side.scrollTop;
+    const open = [...top.querySelectorAll("details.pop[open]")].map((d) => d.className);   // hộp thả đang mở thì giữ mở
     side.outerHTML = sideHtml(def);
     top.outerHTML = topbarHtml(def);
     document.querySelector(".app > .side").scrollTop = scroll;
+    document.querySelectorAll(".main-col > .topbar details.pop").forEach((d) => { if (open.includes(d.className)) d.open = true; });
   };
   /* Khung trống cho màn đăng nhập và đăng ký: app.js vẽ form vào #app. */
   M.bare = () => {

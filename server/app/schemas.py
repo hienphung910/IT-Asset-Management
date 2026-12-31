@@ -405,6 +405,16 @@ class AgentOut(OutModel):
     software_count: int | None  # trống với báo cáo gửi trước khi có trường này
 
 
+class ScanDeviceSource(BaseModel):
+    """Thiết bị quét đang gắn với một tài sản, đủ để trang tài sản nói dữ liệu đến từ đâu."""
+    id: int
+    hostname: str | None
+    ip_address: str | None        # địa chỉ của kết quả gần nhất
+    matched_by: str               # serial / bios_uuid / mac / hostname / manual / created
+    outcome: str | None           # mức quét gần nhất: deep / shallow / error
+    last_seen: datetime | None    # thời điểm của kết quả gần nhất
+
+
 class AgentBrief(OutModel):
     id: int
     hostname: str | None
@@ -439,9 +449,15 @@ class InventoryOut(OutModel):
     first_seen: datetime | None
     last_seen: datetime | None
     agent: AgentBrief | None  # agent đang báo cáo cho tài sản này, nếu còn
+    # Thiết bị do quét mạng phát hiện đang gắn với tài sản này, nếu có. Có cả agent thì dữ liệu
+    # kỹ thuật là của agent (agent thắng quét mạng), quét mạng chỉ đẩy thời điểm thấy gần nhất.
+    scan_device: "ScanDeviceSource | None" = None
     # Serial máy tự báo khác serial người nhập: có thể đã gắn nhầm máy hoặc nhập sai serial
     serial_differs: bool
     software: list[SoftwareOut]
+    # Tên các phần mềm trong `software` đang bị cấm (NV-3.1.5). Trường riêng chứ không gắn vào
+    # từng dòng của `software`, để hình dạng dòng phần mềm không đổi.
+    banned_software: list[str] = []
 
 
 # ---------- Module 1: thông tin xác thực dùng để quét (NV-1.1.1) ----------
@@ -934,6 +950,10 @@ class ScanResultOut(BaseModel):
     scanned_at: datetime
     message: str | None
     device: ScanDeviceBrief
+    # Trạng thái HIỆN TẠI của thiết bị: đã gắn với một tài sản hay đang chờ xác nhận. `asset` chỉ
+    # có khi người xem có quyền asset.view_all (mã và tên tài sản không thuộc quyền scan.view).
+    link_state: Literal["linked", "pending"]
+    asset: AssetRef | None = None
     # Trạng thái HIỆN TẠI của khóa máy chủ SSH của thiết bị (không phải lúc phiên chạy)
     ssh_key_approved: str | None
     ssh_key_pending: str | None
@@ -952,6 +972,100 @@ class ScanSshKeyApproveIn(InModel):
 class ScanSshKeyOut(BaseModel):
     device_id: int
     fingerprint: str
+
+
+# ---------- Thiết bị quét và tài sản (NV-1.1.3 đợt 2, NV-1.3.1) ----------
+
+ScanDeviceState = Literal["pending", "linked"]
+
+
+class ScanDeviceOut(BaseModel):
+    """Một thiết bị do quét mạng phát hiện. IP, mức quét và thời điểm thấy lấy từ kết quả gần
+    nhất (scan_result), không lưu ở thiết bị. Không có khóa máy chủ SSH ở đây."""
+    id: int
+    mac_address: str | None
+    hostname: str | None
+    device_type: str
+    ip_address: str | None
+    outcome: Literal["deep", "shallow", "error"] | None
+    protocol: str | None
+    last_seen: datetime | None
+    last_run_id: int | None       # phiên có kết quả gần nhất (giao diện chỉ vẽ liên kết khi có scan.view)
+    has_deep_data: bool           # đã từng quét sâu được: có dữ liệu để tạo tài sản đầy đủ
+    state: ScanDeviceState
+    pending_reason: str | None    # vì sao chưa gắn (khi state = pending)
+    asset: AssetRef | None        # tài sản đã gắn (khi state = linked)
+    matched_by: str | None        # serial / bios_uuid / mac / hostname / manual / created
+
+
+class ScanDeviceCounts(BaseModel):
+    pending: int = 0
+    linked: int = 0
+
+
+class ScanDevicePage(BaseModel):
+    items: list[ScanDeviceOut]
+    total: int                    # số thiết bị khớp bộ lọc đang dùng
+    counts: ScanDeviceCounts      # số thiết bị ở từng trạng thái, không tính bộ lọc
+
+
+class ScanDeviceDiskOut(OutModel):
+    name: str | None
+    model: str | None
+    serial: str | None
+    size_gb: float | None
+    kind: str | None
+
+
+class ScanDeviceNicOut(BaseModel):
+    name: str | None
+    mac: str | None
+    ipv4: list[str]
+
+
+class ScanDeviceSeenOut(BaseModel):
+    """Một lần một phiên quét thấy thiết bị. Câu lý do của kết quả không nằm ở đây: nó nêu tên các
+    bộ thông tin xác thực đã thử, thuộc quyền scan.view (xem ở trang phiên quét)."""
+    run_id: int
+    ip_address: str
+    outcome: Literal["deep", "shallow", "error"]
+    protocol: str | None
+    scanned_at: datetime
+
+
+class ScanDeviceDetailOut(ScanDeviceOut):
+    """Thiết bị kèm dữ liệu quét sâu đã lưu (trống khi chưa quét sâu lần nào) và các lần thấy gần
+    nhất. Phần mềm có thể tới hàng nghìn dòng nên lấy theo trang ở route riêng."""
+    first_seen: datetime | None
+    serial_number: str | None
+    bios_uuid: str | None
+    manufacturer: str | None
+    model: str | None
+    bios_version: str | None
+    os_name: str | None
+    os_version: str | None
+    kernel: str | None
+    cpu_model: str | None
+    cpu_cores: int | None
+    cpu_threads: int | None
+    memory_mb: int | None
+    disks: list[ScanDeviceDiskOut]
+    nics: list[ScanDeviceNicOut]
+    software_count: int
+    seen: list[ScanDeviceSeenOut]
+    seen_total: int
+
+
+class ScanDeviceSoftwarePage(BaseModel):
+    items: list[SoftwareOut]
+    total: int
+
+
+class ScanDeviceLinkedAsset(BaseModel):
+    """Một tài sản đang gắn thiết bị quét: để hộp chọn tài sản biết tài sản nào không chọn được."""
+    asset_id: int
+    device_id: int
+    device_name: str
 
 
 class ScanCredentialTestIn(InModel):
@@ -978,3 +1092,97 @@ class ScanCredentialTestOut(BaseModel):
     # `ssh_host_key` cho người dùng xác nhận rồi gọi lại kèm đúng dấu vân tay đó.
     needs_host_key_confirmation: bool = False
     ssh_host_key: str | None = None
+
+
+# ---------- Module 3: phần mềm đã cài, lịch sử cài / gỡ, được phép / bị cấm (NV-3.1.5) ----------
+
+# Khớp SOFTWARE_* trong models.py và SOFTWARE_ACTIONS trong static/app.js
+SoftwareAction = Literal["install", "remove"]
+# Khớp POLICY_* trong models.py và SOFTWARE_POLICIES trong static/app.js. "unclassified" không
+# lưu trong database: đó là tên chưa có dòng software_policy.
+SoftwarePolicyChoice = Literal["allowed", "banned", "unclassified"]
+
+
+class SoftwareChangeOut(BaseModel):
+    """Một dòng lịch sử: máy nào, phần mềm gì, cài hay gỡ, máy chủ phát hiện lúc nào."""
+    id: int
+    asset: AssetRef
+    name: str
+    version: str
+    action: SoftwareAction
+    detected_at: datetime
+
+
+class SoftwareChangePage(BaseModel):
+    items: list[SoftwareChangeOut]
+    total: int
+
+
+class SoftwareNameOut(BaseModel):
+    """Một tên phần mềm đang cài trên ít nhất một tài sản."""
+    name: str
+    machines: int  # số tài sản đang cài
+    versions: int  # số phiên bản khác nhau đang cài
+    policy: SoftwarePolicyChoice
+
+
+class SoftwareNamePage(BaseModel):
+    items: list[SoftwareNameOut]
+    total: int
+
+
+class SoftwarePolicyIn(InModel):
+    """Phân loại một tên phần mềm. `unclassified` là bỏ phân loại."""
+    name: str = Field(max_length=255)
+    policy: SoftwarePolicyChoice
+
+
+class SoftwarePolicyOut(BaseModel):
+    id: int | None  # trống khi tên vừa được bỏ phân loại
+    name: str
+    policy: SoftwarePolicyChoice
+    machines: int
+
+
+class SoftwarePolicyCounts(BaseModel):
+    allowed: int
+    banned: int
+
+
+class SoftwarePolicyPage(BaseModel):
+    items: list[SoftwarePolicyOut]
+    total: int
+    counts: SoftwarePolicyCounts
+
+
+class SoftwareViolationOut(BaseModel):
+    """Một phần mềm bị cấm đang cài trên một tài sản."""
+    asset: AssetRef
+    holder: str | None           # người hoặc nơi đang giữ máy
+    name: str
+    version: str
+    detected_at: datetime | None  # lần gần nhất lịch sử ghi "cài"; trống = có từ lần kiểm kê đầu
+    last_seen: datetime | None    # lần gần nhất thấy máy
+
+
+class SoftwareViolationPage(BaseModel):
+    items: list[SoftwareViolationOut]
+    total: int
+    machines: int  # số tài sản vi phạm (một máy có thể cài nhiều phần mềm bị cấm)
+
+
+# ---------- Thông báo trong ứng dụng (NT-6) ----------
+
+class NotificationOut(BaseModel):
+    id: int
+    kind: str
+    message: str
+    created_at: datetime
+    read: bool
+    asset: AssetRef | None
+
+
+class NotificationPage(BaseModel):
+    items: list[NotificationOut]
+    total: int
+    unread: int  # số thông báo chưa đọc của tài khoản, không phụ thuộc bộ lọc

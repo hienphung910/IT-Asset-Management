@@ -217,7 +217,7 @@ class CustodyLog(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"), index=True)
-    # create / update / checkout / checkin / status / agent_link / agent_unlink
+    # create / update / checkout / checkin / status / agent_link / agent_unlink / scan_link / scan_unlink
     action: Mapped[str] = mapped_column(String(20))
     from_status: Mapped[str | None] = mapped_column(String(20))
     to_status: Mapped[str | None] = mapped_column(String(20))
@@ -340,13 +340,117 @@ class AssetSoftware(Base):
     version: Mapped[str] = mapped_column(String(100), default="")  # "" = không rõ phiên bản
 
 
+# Một dòng lịch sử phần mềm là máy vừa có thêm hay vừa mất một phần mềm (asset_software_change.action)
+SOFTWARE_INSTALL = "install"
+SOFTWARE_REMOVE = "remove"
+
+
+class AssetSoftwareChange(Base):
+    """Lịch sử phần mềm của một tài sản: mỗi dòng là một lần máy chủ thấy một phần mềm (tên,
+    phiên bản) vừa xuất hiện hoặc vừa biến mất so với lần kiểm kê trước. Chỉ ghi qua
+    services/software_watch.py, và chỉ thêm dòng (không sửa).
+
+    Khóa ứng viên: id. Ngoài id không cột nào quyết định cột khác: cùng một phần mềm có thể
+    được cài, gỡ rồi cài lại trên cùng một máy, nên cả năm cột còn lại mới xác định một dòng.
+    Không đặt unique trên năm cột đó vì cùng lý do với asset_software (MySQL coi hai tên chỉ
+    khác dấu là trùng). Đổi phiên bản là một dòng `remove` của bản cũ và một dòng `install` của
+    bản mới, cùng thời điểm."""
+
+    __tablename__ = "asset_software_change"
+    __table_args__ = (Index("ix_asset_software_change_asset", "asset_id", "detected_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"))
+    name: Mapped[str] = mapped_column(String(255))
+    version: Mapped[str] = mapped_column(String(100), default="")  # "" = không rõ phiên bản
+    action: Mapped[str] = mapped_column(String(10))  # install / remove
+    # Lúc máy chủ nhận báo cáo (hoặc kết quả quét) cho thấy thay đổi, không phải lúc cài trên máy
+    detected_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+    asset: Mapped[Asset] = relationship()
+
+
+# Phân loại của một tên phần mềm (software_policy.policy). "Chưa phân loại" là không có dòng.
+POLICY_ALLOWED = "allowed"
+POLICY_BANNED = "banned"
+
+
+class SoftwarePolicy(Base):
+    """Một tên phần mềm đã được phân loại là được phép hoặc bị cấm (NV-3.1.5). Tên là tên máy
+    báo về, so không phân biệt hoa thường và áp cho mọi phiên bản; chưa có danh mục phần mềm
+    chuẩn hóa (NV-3.1.1) nên chưa gộp được các tên khác nhau của cùng một phần mềm.
+
+    Khóa ứng viên: id; name. Không có dòng nghĩa là "chưa phân loại", nên trạng thái đó không
+    lưu. Ai đổi và lúc nào nằm ở audit_log (object_type = "software_policy")."""
+
+    __tablename__ = "software_policy"
+    __table_args__ = {"sqlite_autoincrement": True}  # audit_log.object_id trỏ về đây
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
+    policy: Mapped[str] = mapped_column(String(10))  # allowed / banned
+
+
+# Loại thông báo (notification.kind). Ai nhận loại nào nằm ở services/notifications.py.
+NOTIFY_BANNED_FOUND = "software_banned_found"    # một máy vừa có phần mềm bị cấm
+NOTIFY_BANNED_MARKED = "software_banned_marked"  # một phần mềm đang cài vừa bị đánh dấu cấm
+
+
+class Notification(Base):
+    """Một thông báo trong ứng dụng (NT-6): một sự kiện đã xảy ra, kèm câu mô tả chụp tại lúc
+    đó. Thông báo không gắn sẵn với người nhận: ai có quyền ứng với `kind` thì thấy nó
+    (services/notifications.py), còn ai đã đọc nằm ở notification_read.
+
+    Khóa ứng viên: id."""
+
+    __tablename__ = "notification"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    message: Mapped[str] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)  # giờ máy chủ, do Python đặt
+
+    about_asset: Mapped["NotificationAsset | None"] = relationship(
+        back_populates="notification", uselist=False, cascade="all, delete-orphan", lazy="joined")
+
+
+class NotificationAsset(Base):
+    """Tài sản mà một thông báo nói tới, 1:1 với notification: có dòng nghĩa là thông báo đó về
+    một tài sản cụ thể (bấm vào thì mở tài sản đó).
+
+    Khóa ứng viên: notification_id."""
+
+    __tablename__ = "notification_asset"
+
+    notification_id: Mapped[int] = mapped_column(ForeignKey("notification.id"), primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("asset.id"), index=True)
+
+    notification: Mapped[Notification] = relationship(back_populates="about_asset")
+    asset: Mapped[Asset] = relationship(lazy="joined")
+
+
+class NotificationRead(Base):
+    """Một tài khoản đã đọc một thông báo. Bảng trung gian của quan hệ n-n giữa notification và
+    user: có dòng nghĩa là đã đọc. Xóa tài khoản thì xóa luôn các dòng của nó (routes/auth.py).
+
+    Khóa ứng viên: id; (notification_id, user_id)."""
+
+    __tablename__ = "notification_read"
+    __table_args__ = (UniqueConstraint("notification_id", "user_id", name="uq_notification_read"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    notification_id: Mapped[int] = mapped_column(ForeignKey("notification.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 # ---------- Module 1: quét không cần agent (FR-1.1) ----------
 # 31 bảng theo TaiLieuThietKeBangQuet.md (29 bảng ban đầu và hai bảng khóa máy chủ SSH). Mọi bảng đều hẹp và đạt BCNF: không cột danh sách, không
 # JSON, không lưu giá trị suy ra được. Cột chỉ đúng cho một loại dòng nằm ở bảng con 1:1 (khóa chính
 # trùng khóa ngoại): có dòng nghĩa là có thông tin đó. Dòng 1:1 thì sửa tại chỗ, không thay bằng đối
 # tượng mới (SQLAlchemy INSERT trước DELETE và vướng khóa chính).
-# scan_device_link đã khai báo nhưng chưa có code nào ghi: việc gắn thiết bị quét với tài sản là
-# đợt 2 của NV-1.1.3.
+# scan_device_link và scan_device_pending do services/scan_merge.py và routes/scan_devices.py ghi:
+# mỗi thiết bị quét có đúng một trong hai dòng.
 
 # Loại của một bộ thông tin xác thực (scan_credential.kind)
 CRED_WINRM = "winrm"        # tài khoản Windows, đăng nhập qua WinRM
@@ -362,6 +466,7 @@ AUDIT_SCAN_CREDENTIAL = "scan_credential"
 AUDIT_SCAN_TARGET = "scan_target"
 AUDIT_SCAN_EXCLUSION = "scan_exclusion"
 AUDIT_SCAN_DEVICE = "scan_device"  # duyệt khóa máy chủ SSH của một thiết bị quét
+AUDIT_SOFTWARE_POLICY = "software_policy"  # phân loại một tên phần mềm: được phép / bị cấm
 AUDIT_CREATE = "create"
 AUDIT_VIEW = "view"
 AUDIT_UPDATE = "update"
@@ -722,6 +827,17 @@ class ScanDevicePending(Base):
 
     device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
     reason: Mapped[str] = mapped_column(String(500))
+
+
+class ScanDeviceHold(Base):
+    """Thiết bị mà một người đã bấm "Bỏ gắn": phiên quét không được tự gắn lại (bổ sung đã duyệt
+    30/12/2026). Có dòng nghĩa là đang giữ; ai bỏ gắn và lúc nào đã có ở custody_log (scan_unlink)
+    nên không lặp lại ở đây. Dòng chỉ tồn tại khi thiết bị đang chờ xác nhận: route bỏ gắn thêm,
+    gắn bằng tay và tạo tài sản xóa, phiên quét chỉ đọc."""
+
+    __tablename__ = "scan_device_hold"
+
+    device_id: Mapped[int] = mapped_column(ForeignKey("scan_device.id"), primary_key=True)
 
 
 # Khóa máy chủ SSH (bổ sung đã duyệt 24/12/2026). Phiên quét chỉ gửi bí mật SSH cho máy đưa ra

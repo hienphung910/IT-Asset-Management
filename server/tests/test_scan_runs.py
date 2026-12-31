@@ -32,7 +32,7 @@ from app.models import (
 from app.scanner import ProbeResult, guess_device_type
 from app.scanner.errors import AUTH, HOST_KEY, ScanError
 from app.scanner.report import DeepData, tidy_report
-from app.services import audit, scan_results, scan_runs, scan_secrets, scan_targets
+from app.services import audit, scan_merge, scan_results, scan_runs, scan_secrets, scan_targets
 from app.services.custody import BusinessError
 
 SECRET_KEY = base64.b64encode(os.urandom(32)).decode()
@@ -289,9 +289,11 @@ class StoreResultTests(ServiceTestCase):
         for row in results.values():
             self.assertEqual((row.outcome, row.protocol), ("shallow", None))
             self.assertIn("Không có bộ thông tin xác thực nào được gắn", self.message(row))
-            # Bất biến: đúng một trong hai dòng link / pending; đợt 1 luôn là pending với lý do trung tính
+            # Bất biến: đúng một trong hai dòng link / pending; không tài sản nào khớp thì là pending
             self.assertIsNone(row.device.link)
-            self.assertEqual(row.device.pending.reason, "Chưa so khớp với tài sản nào.")
+        # Máy chỉ dò được: có MAC thì đã so theo MAC, không có MAC thì không có gì để so
+        self.assertEqual(results[self.ip(1)].device.pending.reason, scan_merge.SHALLOW_NO_MATCH)
+        self.assertEqual(results[self.ip(2)].device.pending.reason, scan_merge.NO_MAC)
         self.assertEqual(results[self.ip(1)].device.mac_address, mac)
         self.assertIsNone(results[self.ip(2)].device.mac_address)
         self.assertEqual(results[self.ip(2)].device.device_type, "printer")

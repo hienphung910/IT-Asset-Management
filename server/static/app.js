@@ -157,6 +157,7 @@ const FIELD_LABELS = {
   addresses: "Địa chỉ", address: "Địa chỉ", credential_ids: "Bộ thông tin xác thực",
   schedule_kind: "Kiểu lịch", run_at: "Thời điểm chạy", starts_at: "Thời điểm bắt đầu",
   every_minutes: "Chu kỳ lặp", weekly: "Lịch theo tuần", enabled: "Trạng thái bật / tắt",
+  policy: "Phân loại",
   host: "Máy cần thử", ssh_host_key: "Khóa máy chủ SSH", fingerprint: "Dấu vân tay của khóa",
 };
 // Agent (Module 1). MATCHED_BY: máy được gắn với tài sản nhờ đâu (Agent.matched_by phía server)
@@ -579,6 +580,8 @@ function logItem(h) {
     status: "Đổi trạng thái",
     agent_link: "Gắn với máy do agent báo cáo",
     agent_unlink: "Bỏ gắn agent",
+    scan_link: "Gắn với thiết bị do quét mạng phát hiện",
+    scan_unlink: "Bỏ gắn thiết bị quét",
   }[h.action] || h.action;
   const statuses = h.to_status
     ? `<div class="log-status">${h.from_status ? `${led(h.from_status)}<span aria-hidden="true">→</span>` : ""}${led(h.to_status)}</div>`
@@ -625,15 +628,18 @@ function machineInfo(m, hw) {
 
 // Bảng phần mềm đã cài, có ô lọc theo tên. Chèn vào trang xong thì gọi bindSoftwareFilter.
 // collapsed: gói trong một mục thu gọn (hồ sơ kỹ thuật của tài sản đã dài sẵn).
-function softwareList(software, collapsed = false) {
-  if (!software.length) return `<p class="note-hint">Agent chưa báo phần mềm nào.</p>`;
+// banned: các tên đang bị cấm có trên máy này (InventoryOut.banned_software); dòng đó được đánh dấu.
+function softwareList(software, collapsed = false, empty = "Agent chưa báo phần mềm nào.", banned = []) {
+  if (!software.length) return `<p class="note-hint">${esc(empty)}</p>`;
   const title = `Phần mềm đã cài (${software.length})`;
+  const bad = new Set(banned.map(name => name.toLowerCase()));
+  const mark = s => bad.has(s.name.toLowerCase()) ? ` ${runLed(SOFTWARE_POLICIES, "banned")}` : "";
   const body = `
         <input type="search" class="sw-filter" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm">
         <div class="table-scroll"><table>
           <thead><tr><th>Tên</th><th>Phiên bản</th></tr></thead>
           <tbody class="sw-rows">${software.map(s =>
-            `<tr><td>${esc(s.name)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")}</tbody>
+            `<tr><td>${esc(s.name)}${mark(s)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")}</tbody>
         </table></div>`;
   return collapsed
     ? `<details class="software"><summary>${title}</summary>${body}</details>`
@@ -650,37 +656,71 @@ function bindSoftwareFilter(root) {
   });
 }
 
-// Hồ sơ kỹ thuật do agent báo cáo (CPU, RAM, ổ đĩa, mạng, phần mềm).
+// Hồ sơ kỹ thuật do agent báo cáo hoặc do quét mạng ghi (CPU, RAM, ổ đĩa, mạng, phần mềm), kèm
+// câu nói rõ dữ liệu đến từ nguồn nào. Tài sản gắn cả hai nguồn thì dữ liệu là của agent (agent
+// thắng quét mạng); quét mạng khi đó chỉ cập nhật thời điểm thấy máy.
 // inv = null: tài khoản không được xem (vai trò Nhân viên) nên không vẽ gì.
-function inventoryPanel(a, inv) {
+// changes: trang đầu của lịch sử cài / gỡ phần mềm của tài sản (/api/software-changes?asset_id=…).
+function inventoryPanel(a, inv, changes) {
   if (!inv) return "";
+  const dev = inv.scan_device;
+  const devLink = dev ? `<a class="mono" href="#/discovery/devices/${dev.id}">${esc(dev.hostname || dev.ip_address || "số " + dev.id)}</a>` : "";
+  const devHow = dev && MATCHED_BY[dev.matched_by] ? ` · ${MATCHED_BY[dev.matched_by]}` : "";
   if (!inv.last_seen) {
     return `<section class="panel"><h2>Hồ sơ kỹ thuật</h2>
-      <p class="note-hint">Chưa có dữ liệu: chưa có agent nào báo cáo cho tài sản này.</p></section>`;
+      <p class="note-hint">${dev
+        ? `Chưa có dữ liệu. Tài sản đang gắn với thiết bị quét ${devLink}${devHow}, nhưng quét mạng chưa ghi được gì cho tài sản này.`
+        : "Chưa có dữ liệu: chưa có agent nào báo cáo và chưa có lần quét mạng nào ghi cho tài sản này."}</p></section>`;
   }
   const hw = inv.hardware || {};
+  const seenBy = dev && dev.last_seen ? `, quét mạng thấy gần nhất lúc ${esc(fmtDate(dev.last_seen))}` : "";
   const source = inv.agent
     ? `Agent trên máy ${esc(inv.agent.hostname || "số " + inv.agent.id)} báo cáo lúc ${esc(fmtDate(inv.last_seen))}${MATCHED_BY[inv.agent.matched_by] ? ` · ${MATCHED_BY[inv.agent.matched_by]}` : ""}`
-    : `Báo cáo cuối lúc ${esc(fmtDate(inv.last_seen))}. Hiện không còn agent nào báo cáo cho tài sản này.`;
+      + (dev ? `<br>Tài sản còn gắn với thiết bị quét ${devLink}${devHow}${seenBy}. Có agent thì hồ sơ dưới đây lấy theo agent; quét mạng chỉ cập nhật thời điểm thấy máy.` : "")
+    : dev
+      ? `Nguồn: quét mạng, thiết bị ${devLink}${devHow}. Thấy gần nhất lúc ${esc(fmtDate(inv.last_seen))}.`
+      : `Báo cáo cuối lúc ${esc(fmtDate(inv.last_seen))}. Hiện không còn agent nào báo cáo cho tài sản này.`;
+  // Tài sản mới chỉ được quét nông: chỉ có thời điểm thấy máy, và địa chỉ MAC khi một người gắn thiết bị
+  // (trừ khi một tài sản khác đang mang đúng MAC đó)
+  const bare = !inv.agent && dev && !inv.hardware && !inv.hostname;
   return `
     <section class="panel panel-gap">
       <div>
         <h2>Hồ sơ kỹ thuật</h2>
         <p class="note-hint">${source}</p>
       </div>
+      ${bare ? `<p class="note-hint">Máy này chưa quét sâu được nên mới chỉ biết ${inv.mac_address ? `địa chỉ MAC (<span class="mono">${esc(inv.mac_address)}</span>) và ` : ""}thời điểm thấy máy trên mạng. Cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên.</p>` : `
       ${machineInfo(inv, hw)}
-      ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể agent đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
-      ${softwareList(inv.software, true)}
+      ${inv.serial_differs ? `<p class="warn">Serial máy tự báo (${esc(hw.serial_number)}) khác serial đang ghi cho tài sản (${esc(a.serial_number)}). Kiểm tra lại: có thể ${inv.agent || !dev ? "agent" : "thiết bị quét"} đã được gắn nhầm máy, hoặc serial nhập tay bị sai.</p>` : ""}
+      ${inv.banned_software.length ? `<p class="warn">Máy này đang cài phần mềm bị cấm: ${esc(inv.banned_software.join(", "))}. <a href="#/software/violations" data-violations-of="${esc(a.asset_tag)}">Xem ở danh sách máy vi phạm</a></p>` : ""}
+      ${softwareList(inv.software, true, inv.agent || !dev ? "Agent chưa báo phần mềm nào." : "Quét mạng chưa thu được danh sách phần mềm của máy này.", inv.banned_software)}
+      ${softwareHistory(a, changes)}`}
     </section>`;
+}
+
+// Lịch sử cài / gỡ phần mềm của một tài sản, trong một mục thu gọn ở hồ sơ kỹ thuật
+function softwareHistory(a, page) {
+  if (!page || !page.total) return `<p class="note-hint">Chưa ghi nhận lần cài hay gỡ phần mềm nào trên máy này. Lần kiểm kê đầu tiên của máy không tính là cài.</p>`;
+  return `<details class="software">
+        <summary>Lịch sử cài / gỡ phần mềm (${page.total})</summary>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Phát hiện lúc</th><th>Phần mềm</th><th>Phiên bản</th><th>Thay đổi</th></tr></thead>
+          <tbody>${page.items.map(c => `
+            <tr><td class="mono muted">${esc(fmtServerMinute(c.detected_at))}</td><td>${esc(c.name)}</td>
+              <td class="mono muted">${esc(c.version || "Không rõ")}</td><td>${runLed(SOFTWARE_ACTIONS, c.action)}</td></tr>`).join("")}</tbody>
+        </table></div>
+        ${page.total > page.items.length ? `<p class="note-hint">Đang hiện ${page.items.length} thay đổi gần nhất. <a href="#/software/changes" data-changes-of="${esc(a.asset_tag)}">Xem tất cả</a></p>` : ""}
+      </details>`;
 }
 
 async function viewAssetDetail(id) {
   // Chỉ gọi những API mà tài khoản được phép: vai trò Nhân viên không xem được lịch sử và
   // hồ sơ kỹ thuật, và danh sách nhân viên / vị trí chỉ cần khi được cấp phát
-  const [a, inv, history, employees, locations] = await Promise.all([
+  const [a, inv, history, changes, employees, locations] = await Promise.all([
     api(`/assets/${id}`),
     seesAll() ? api(`/assets/${id}/inventory`) : null,
     seesAll() ? api(`/assets/${id}/history`) : null,
+    seesAll() ? api(`/software-changes?asset_id=${id}&limit=${ASSET_SOFTWARE_CHANGES}`) : null,
     can("asset.custody") ? api("/employees") : [],
     can("asset.custody") ? api("/locations") : [],
   ]);
@@ -713,7 +753,7 @@ async function viewAssetDetail(id) {
           </dl>
         </section>
         ${actions ? `<section class="panel"><h2>Thao tác</h2>${actions}</section>` : ""}
-        ${inventoryPanel(a, inv)}
+        ${inventoryPanel(a, inv, changes)}
         ${history ? `<section class="panel">
           <h2>Nhật ký lưu ký</h2>
           ${history.length ? `<ol class="log">${history.map(logItem).join("")}</ol>`
@@ -741,6 +781,10 @@ async function viewAssetDetail(id) {
 
   $app.querySelector("#print").onclick = () => window.print();
   bindSoftwareFilter($app);
+  // Hai lối sang trang Phần mềm, lọc sẵn theo mã tài sản này
+  const allChanges = $app.querySelector("[data-changes-of]"), violations = $app.querySelector("[data-violations-of]");
+  if (allChanges) allChanges.onclick = () => Object.assign(softwareView.changes, { q: allChanges.dataset.changesOf, action: "", offset: 0 });
+  if (violations) violations.onclick = () => Object.assign(softwareView.violations, { q: violations.dataset.violationsOf, offset: 0 });
   $app.querySelectorAll("form[data-action]").forEach(form => {
     form.onsubmit = async e => {
       e.preventDefault();
@@ -909,6 +953,7 @@ let authScreen = false;  // đang hiện màn đăng nhập hoặc đăng ký
 
 // Ghi nhận tài khoản đang đăng nhập và báo cho khung trang (core.js): menu hiện theo quyền của tài khoản này
 function setMe(user) {
+  if ((me && me.id) !== (user && user.id)) resetNotifications();  // thông báo của tài khoản trước không được lọt sang
   me = user;
   M.setUser(user);
 }
@@ -985,6 +1030,7 @@ function viewAuth(mode, username = "", notice = "") {
         authScreen = false;
         document.getElementById("toast").hidden = true;  // bỏ thông báo lỗi đăng nhập còn sót
         refreshPendingCount();
+        refreshNotifications();
         M.refresh();  // vẽ trang theo location.hash đang có (không đổi lúc hiện màn đăng nhập)
       } else {
         const u = await api("/auth/register", {
@@ -1491,7 +1537,16 @@ sudo python3 itam_agent.py run</pre>`;
         return;
       }
       if (act === "link") {
-        linkDialog(g, agents, reload);
+        // Server chỉ cho mỗi tài sản một agent (Agent.asset_id unique); agent bị thu hồi thì đã nhả tài sản
+        linkDialog({
+          name,
+          about: [[g.manufacturer, g.model].filter(Boolean).join(" "), g.os_name,
+            g.serial_number ? `S/N ${g.serial_number}` : ""].filter(Boolean).join(" · "),
+          taken: new Map(agents.filter(x => x.asset && x.id !== g.id)
+            .map(x => [x.asset.id, `Đã gắn với máy ${x.hostname || `agent số ${x.id}`}`])),
+          url: `/agents/${id}/link`,
+          done: reload,
+        });
         return;
       }
       if (act === "unlink") {
@@ -1523,25 +1578,22 @@ sudo python3 itam_agent.py run</pre>`;
   }));
 }
 
-// Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn").
-// Mở ra là thấy các tài sản mới nhất; gõ vào ô tìm thì hỏi lại server (tìm theo mã, tên, serial,
-// người giữ, giống trang Tài sản). Tài sản đã gắn với agent khác vẫn hiện nhưng không chọn được,
-// để người dùng hiểu vì sao không thấy nó trong số chọn được. Gắn xong thì gọi done() để vẽ lại trang.
+// Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn"), dùng chung cho
+// trang Agent và trang Thiết bị quét. Mở ra là thấy các tài sản mới nhất; gõ vào ô tìm thì hỏi lại
+// server (tìm theo mã, tên, serial, người giữ, giống trang Tài sản). Tài sản đã gắn với một máy khác
+// cùng loại nguồn vẫn hiện nhưng không chọn được, để người dùng hiểu vì sao không thấy nó trong số
+// chọn được. Gắn xong thì gọi done() để vẽ lại trang.
+//   name, about: tên máy và dòng mô tả hiện ở đầu hộp;  noun: "máy" (agent) hoặc "thiết bị" (quét mạng)
+//   taken: Map id tài sản → câu hiện ở dòng không chọn được;  url: route gắn, nhận { asset_tag }
 const PICK_SIZE = 30;
-function linkDialog(g, agents, done) {
-  const name = g.hostname || `agent số ${g.id}`;
-  // Server chỉ cho mỗi tài sản một agent (Agent.asset_id unique); agent bị thu hồi thì đã nhả tài sản
-  const taken = new Map(agents.filter(x => x.asset && x.id !== g.id)
-    .map(x => [x.asset.id, x.hostname || `agent số ${x.id}`]));
-  const about = [[g.manufacturer, g.model].filter(Boolean).join(" "), g.os_name,
-    g.serial_number ? `S/N ${g.serial_number}` : ""].filter(Boolean).join(" · ");
+function linkDialog({ name, about, taken, url, done, noun = "máy" }) {
 
   const dlg = document.createElement("dialog");
   dlg.className = "pick-dialog";
   dlg.setAttribute("aria-labelledby", "pick-title");
   dlg.innerHTML = `
     <form novalidate>
-      <div class="modal-head"><h3 id="pick-title">Gắn máy vào tài sản có sẵn</h3></div>
+      <div class="modal-head"><h3 id="pick-title">Gắn ${noun} vào tài sản có sẵn</h3></div>
       <div class="modal-body">
         <div>
           <div class="cell-name mono">${esc(name)}</div>
@@ -1611,7 +1663,7 @@ function linkDialog(g, agents, done) {
               ${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ""}
             </div>
             <div class="pick-side">
-              ${by ? `<div class="cell-sub">Đã gắn với máy ${esc(by)}</div>`
+              ${by ? `<div class="cell-sub">${esc(by)}</div>`
                    : `${led(a.status)}<div class="cell-sub">${esc(holderText(a))}</div>`}
             </div>
           </div>`;
@@ -1667,9 +1719,9 @@ function linkDialog(g, agents, done) {
     if (!selected || stale || submit.disabled) return;
     submit.disabled = true;
     try {
-      const res = await api(`/agents/${g.id}/link`, { method: "POST", body: { asset_tag: selected.asset_tag } });
+      const res = await api(url, { method: "POST", body: { asset_tag: selected.asset_tag } });
       dlg.close();
-      toast(`Đã gắn máy ${name} vào tài sản ${res.asset.asset_tag}`);
+      toast(`Đã gắn ${noun} ${name} vào tài sản ${res.asset.asset_tag}`);
       done();
     } catch (err) {
       if (err.authRequired) { dlg.close(); return; }
@@ -2639,6 +2691,13 @@ async function viewScanRun(id) {
     return r.ssh_key_approved ? `<div class="cell-sub">Khóa máy chủ SSH đã duyệt: <span class="mono">${esc(r.ssh_key_approved)}</span></div>` : "";
   };
 
+  // Dòng phụ dưới tên máy: tài sản thiết bị đang gắn, hoặc "chờ xác nhận" (trạng thái hiện tại)
+  const seesDevices = can("asset.view_all");
+  const assetLine = r => r.asset
+    ? `Tài sản <a class="tape" href="#/assets/${r.asset.id}" title="${esc(r.asset.name)}">${esc(r.asset.asset_tag)}</a>`
+    : r.link_state === "linked" ? "Đã gắn với một tài sản"
+    : seesDevices ? `<a href="#/discovery/devices/${r.device.id}">Chờ xác nhận</a>` : "Chờ xác nhận";
+
   const draw = () => {
     const c = run.counts;
     const live = runIsLive(run);
@@ -2681,13 +2740,14 @@ async function viewScanRun(id) {
         <div class="toolbar"><h2>Kết quả từng máy (${run.results.length})</h2>
           ${pending ? `<span class="warn">${pending} máy có khóa máy chủ SSH chờ duyệt</span>` : ""}</div>
         <div class="table-scroll"><table class="run-results">
-          <thead><tr><th>IP / MAC</th><th>Tên máy</th><th>Loại</th><th class="wrap">Mức quét / giao thức</th><th>Lý do / ghi chú</th></tr></thead>
+          <thead><tr><th>IP / MAC</th><th class="wrap">Tên máy / tài sản</th><th>Loại</th><th class="wrap">Mức quét / giao thức</th><th>Lý do / ghi chú</th></tr></thead>
           <tbody id="result-rows">
             ${run.results.map(r => `
               <tr>
                 <td><span class="mono">${esc(r.ip_address)}</span>
                   <div class="cell-sub mono">${r.device.mac_address ? esc(r.device.mac_address) : "Chưa rõ MAC"}</div></td>
-                <td class="wrap run-host">${r.device.hostname ? esc(r.device.hostname) : `<span class="muted">Chưa rõ</span>`}</td>
+                <td class="wrap run-host">${r.device.hostname ? esc(r.device.hostname) : `<span class="muted">Chưa rõ</span>`}
+                  <div class="cell-sub run-asset">${assetLine(r)}</div></td>
                 <td>${esc(SCAN_DEVICE_TYPES[r.device.device_type] || r.device.device_type)}</td>
                 <td>${runLed(RUN_OUTCOMES, r.outcome)}
                   ${r.protocol ? `<div class="cell-sub">qua ${esc(SCAN_PROTOCOLS[r.protocol] || r.protocol)}</div>` : ""}</td>
@@ -2695,7 +2755,7 @@ async function viewScanRun(id) {
               </tr>`).join("") || emptyRow(5, live ? "Chưa có máy nào trả lời. Kết quả hiện dần khi phiên chạy." : "Không có máy nào trả lời trong phiên này.")}
           </tbody>
         </table></div>
-        <p class="table-foot">Chỉ máy có trả lời mới có dòng ở đây. Khóa máy chủ SSH hiện theo trạng thái hiện tại của thiết bị: máy chưa có khóa đã duyệt thì không nhận thông tin xác thực SSH nào.</p>
+        <p class="table-foot">Chỉ máy có trả lời mới có dòng ở đây. Khóa máy chủ SSH và tài sản đã gắn hiện theo trạng thái hiện tại của thiết bị: máy chưa có khóa đã duyệt thì không nhận thông tin xác thực SSH nào.</p>
       </section>`;
 
     if (!manage) return;
@@ -2731,6 +2791,697 @@ async function viewScanRun(id) {
   if (await load()) keepFresh(load);
 }
 
+// ===================== Thiết bị quét (NV-1.1.3 đợt 2, NV-1.3.1) =====================
+// Thiết bị do quét mạng phát hiện: máy chờ xác nhận và máy đã gắn với tài sản. Hai màn này mở cho
+// mọi tài khoản có asset.view_all (như trang Agent); liên kết sang trang phiên quét chỉ vẽ cho người
+// có scan.view. Mọi chuỗi ở đây (tên máy, hãng, phần mềm…) do máy bị quét tự báo: luôn đi qua esc().
+const DEVICE_PAGE_SIZE = 50;
+const DEVICE_SOFTWARE_PAGE = 50;
+const deviceView = { q: "", pending: 0, linked: 0 };  // ô tìm và vị trí trang của hai bảng, giữ khi quay lại màn
+let deviceRequest = 0;
+const scanDeviceName = d => d.hostname || d.ip_address || `số ${d.id}`;
+const scanAddressCell = d => `
+  <span class="mono">${d.ip_address ? esc(d.ip_address) : "Chưa rõ"}</span>
+  <div class="cell-sub mono">${d.mac_address ? esc(d.mac_address) : "Chưa rõ MAC"}</div>`;
+const scanRunLink = id => can("scan.view") ? `<a class="mono" href="#/discovery/runs/${id}">phiên #${id}</a>` : "";
+// Mức quét và thời điểm của lần thấy gần nhất
+const scanSeenCell = d => d.last_seen ? `
+  ${runLed(RUN_OUTCOMES, d.outcome)}
+  <div class="cell-sub">${runMoment(d.last_seen)}${d.last_run_id && can("scan.view") ? ` · ${scanRunLink(d.last_run_id)}` : ""}</div>`
+  : `<span class="muted">Chưa rõ</span>`;
+// Tạo tài sản cần dữ liệu quét sâu hoặc ít nhất một địa chỉ MAC (server từ chối trường hợp còn lại)
+const scanDeviceCreatable = d => d.has_deep_data || !!d.mac_address;
+
+// Ba thao tác trên một thiết bị, dùng chung cho trang danh sách và trang chi tiết. done() vẽ lại trang.
+async function scanDeviceAction(act, d, done) {
+  const name = scanDeviceName(d);
+  try {
+    if (act === "create") {
+      const what = d.has_deep_data
+        ? "Serial, hãng và model lấy theo dữ liệu quét sâu của máy"
+        : "Máy này chưa quét sâu được nên tài sản mới chỉ có tên và địa chỉ MAC của máy (không ghi địa chỉ MAC nếu một tài sản khác đang mang địa chỉ đó), cấu hình và phần mềm sẽ có từ lần quét sâu đầu tiên";
+      if (!confirm(`Tạo một tài sản mới từ thiết bị ${name}? ${what}; sau đó sửa lại được như mọi tài sản.`)) return;
+      const res = await api(`/scan-devices/${d.id}/asset`, { method: "POST" });
+      toast(`Đã tạo tài sản ${res.asset.asset_tag} từ thiết bị ${name}`);
+      location.hash = `#/assets/${res.asset.id}`;
+      return;
+    }
+    if (act === "link") {
+      // Mỗi tài sản gắn nhiều nhất một thiết bị quét; tài sản đang gắn agent thì vẫn chọn được
+      const links = await api("/scan-devices/links");
+      linkDialog({
+        noun: "thiết bị", name,
+        about: [d.device_type !== "unknown" ? SCAN_DEVICE_TYPES[d.device_type] || d.device_type : "", d.hostname ? d.ip_address : "",
+          d.mac_address ? `MAC ${d.mac_address}` : ""].filter(Boolean).join(" · "),
+        taken: new Map(links.filter(x => x.device_id !== d.id)
+          .map(x => [x.asset_id, `Đã gắn với thiết bị quét ${x.device_name}`])),
+        url: `/scan-devices/${d.id}/link`,
+        done,
+      });
+      return;
+    }
+    if (act === "unlink") {
+      if (!confirm(`Bỏ gắn thiết bị ${name} khỏi tài sản ${d.asset.asset_tag}? Thiết bị quay về danh sách chờ xác nhận và không tự gắn lại. `
+        + "Hồ sơ kỹ thuật do quét mạng ghi cho tài sản này sẽ bị xóa; dữ liệu do agent báo cáo thì giữ nguyên.")) return;
+      await api(`/scan-devices/${d.id}/unlink`, { method: "POST" });
+      toast(`Đã bỏ gắn thiết bị ${name}`);
+    }
+  } catch (err) {
+    showError(err);
+  }
+  done();
+}
+
+async function viewScanDevices() {
+  const box = $app;
+  const canLink = can("agent.link"), canCreate = can("asset.write");
+  let pages = { pending: null, linked: null };
+  box.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Thiết bị quét</h1>
+        <p class="subtitle">Máy do quét mạng phát hiện. Máy khớp đúng một tài sản thì tự gắn; máy còn lại chờ người xác nhận ở đây.</p>
+      </div>
+    </div>
+    <form id="device-filter" class="panel device-search" role="search">
+      <label class="search">${icon("search")}
+        <input name="q" placeholder="Tìm theo tên máy, địa chỉ IP hoặc MAC" value="${esc(deviceView.q)}" aria-label="Tìm thiết bị quét" autocomplete="off">
+      </label>
+    </form>
+    <section class="panel table-panel" id="devices-pending"></section>
+    <section class="panel table-panel" id="devices-linked"></section>`;
+
+  const machine = d => `
+    <a class="cell-name ${d.hostname ? "mono" : ""}" href="#/discovery/devices/${d.id}">${d.hostname ? esc(d.hostname) : `Thiết bị số ${d.id}`}</a>
+    <div class="cell-sub">${esc(SCAN_DEVICE_TYPES[d.device_type] || d.device_type)}</div>`;
+  const btn = (act, d, label, primary) =>
+    `<button class="btn btn-sm ${primary ? "btn-primary" : ""}" data-act="${act}" data-id="${d.id}">${label}</button>`;
+  const foot = (state, page) => {
+    const offset = deviceView[state];
+    const total = Math.max(1, Math.ceil(page.total / DEVICE_PAGE_SIZE));
+    const current = Math.floor(offset / DEVICE_PAGE_SIZE) + 1;
+    return page.total <= DEVICE_PAGE_SIZE ? "" : `
+      <div class="table-foot">
+        <span>Hiển thị ${offset + 1}-${offset + page.items.length} trong ${page.total}</span>
+        <div class="pager">
+          <button class="btn btn-sm" data-turn="${state}:-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+          <span>Trang ${current}/${total}</span>
+          <button class="btn btn-sm" data-turn="${state}:1" ${current >= total ? "disabled" : ""}>Trang sau</button>
+        </div>
+      </div>`;
+  };
+  const count = (state, page) => deviceView.q ? `${page.total} trên ${page.counts[state]}` : page.total;
+
+  const draw = () => {
+    const { pending, linked } = pages;
+    box.querySelector("#devices-pending").innerHTML = `
+      <div class="toolbar"><h2>Chờ xác nhận (${count("pending", pending)})</h2></div>
+      <div class="table-scroll"><table class="devices">
+        <thead><tr><th>Máy</th><th>IP / MAC</th><th class="wrap">Lần thấy gần nhất</th><th>Vì sao chưa gắn</th><th></th></tr></thead>
+        <tbody>
+          ${pending.items.map(d => `
+            <tr>
+              <td class="wrap device-host">${machine(d)}</td>
+              <td>${scanAddressCell(d)}</td>
+              <td>${scanSeenCell(d)}</td>
+              <td class="reason">${esc(d.pending_reason || "")}</td>
+              <td><div class="row-actions">
+                ${canCreate && scanDeviceCreatable(d) ? btn("create", d, "Tạo tài sản", d.has_deep_data) : ""}
+                ${canLink ? btn("link", d, "Gắn vào tài sản có sẵn") : ""}
+              </div></td>
+            </tr>`).join("") || emptyRow(5, deviceView.q ? "Không có máy chờ xác nhận nào khớp ô tìm."
+              : "Không có máy nào đang chờ. Máy quét thấy mà chưa khớp được với tài sản nào sẽ hiện ở đây.")}
+        </tbody>
+      </table></div>
+      ${foot("pending", pending)}`;
+    box.querySelector("#devices-linked").innerHTML = `
+      <div class="toolbar"><h2>Đã gắn với tài sản (${count("linked", linked)})</h2></div>
+      <div class="table-scroll"><table class="devices">
+        <thead><tr><th>Máy</th><th>IP / MAC</th><th>Tài sản</th><th>Gắn nhờ</th><th class="wrap">Lần thấy gần nhất</th><th></th></tr></thead>
+        <tbody>
+          ${linked.items.map(d => `
+            <tr>
+              <td class="wrap device-host">${machine(d)}</td>
+              <td>${scanAddressCell(d)}</td>
+              <td class="wrap device-asset"><a class="tape" href="#/assets/${d.asset.id}">${esc(d.asset.asset_tag)}</a>
+                <div class="cell-sub">${esc(d.asset.name)}</div></td>
+              <td class="muted wrap">${esc(MATCHED_BY[d.matched_by] || "")}</td>
+              <td>${scanSeenCell(d)}</td>
+              <td><div class="row-actions">${canLink ? btn("unlink", d, "Bỏ gắn") : ""}</div></td>
+            </tr>`).join("") || emptyRow(6, deviceView.q ? "Không có thiết bị đã gắn nào khớp ô tìm." : "Chưa có thiết bị quét nào gắn với tài sản.")}
+        </tbody>
+      </table></div>
+      ${foot("linked", linked)}`;
+  };
+
+  const refresh = async () => {
+    const mine = ++deviceRequest;
+    const get = state => api(`/scan-devices?state=${state}&limit=${DEVICE_PAGE_SIZE}&offset=${deviceView[state]}&q=${encodeURIComponent(deviceView.q)}`);
+    const [pending, linked] = await Promise.all([get("pending"), get("linked")]);
+    if (mine !== deviceRequest || $app !== box || !box.isConnected) return;
+    for (const [state, page] of [["pending", pending], ["linked", linked]]) {
+      if (!page.items.length && deviceView[state] > 0) {  // trang đang xem không còn dòng nào
+        deviceView[state] = 0;
+        return refresh();
+      }
+    }
+    pages = { pending, linked };
+    draw();
+  };
+  const reload = () => refresh().catch(showError);
+
+  const form = box.querySelector("#device-filter");
+  let timer;
+  const apply = () => {
+    deviceView.q = form.q.value.trim();
+    deviceView.pending = deviceView.linked = 0;
+    reload();
+  };
+  form.onsubmit = e => { e.preventDefault(); clearTimeout(timer); apply(); };
+  form.q.oninput = () => { clearTimeout(timer); timer = setTimeout(apply, 300); };
+  box.onclick = e => {
+    const turn = e.target.closest("[data-turn]"), act = e.target.closest("[data-act]");
+    if (turn) {
+      const [state, step] = turn.dataset.turn.split(":");
+      deviceView[state] = Math.max(0, deviceView[state] + Number(step) * DEVICE_PAGE_SIZE);
+      reload();
+    } else if (act && pages.pending) {
+      const d = [...pages.pending.items, ...pages.linked.items].find(x => x.id === Number(act.dataset.id));
+      if (d) scanDeviceAction(act.dataset.act, d, reload);
+    }
+  };
+  await refresh();
+}
+
+// Chi tiết một thiết bị quét: nó là máy nào, đang gắn với tài sản nào, dữ liệu quét sâu đã lưu,
+// phần mềm (theo trang) và các lần phiên quét thấy nó.
+async function viewScanDevice(id) {
+  const box = $app;
+  const canLink = can("agent.link"), canCreate = can("asset.write");
+  const software = { q: "", offset: 0, request: 0 };
+  let d = null;
+
+  const drawSoftware = async () => {
+    const mine = ++software.request;
+    const page = await api(`/scan-devices/${id}/software?limit=${DEVICE_SOFTWARE_PAGE}&offset=${software.offset}&q=${encodeURIComponent(software.q)}`);
+    const rows = box.querySelector("#device-sw-rows"), foot = box.querySelector("#device-sw-foot");
+    if (mine !== software.request || $app !== box || !rows) return;
+    rows.innerHTML = page.items.map(s =>
+      `<tr><td>${esc(s.name)}</td><td class="mono muted">${esc(s.version || "Không rõ")}</td></tr>`).join("")
+      || emptyRow(2, "Không có phần mềm nào khớp ô lọc.");
+    const pagesTotal = Math.max(1, Math.ceil(page.total / DEVICE_SOFTWARE_PAGE));
+    const current = Math.floor(software.offset / DEVICE_SOFTWARE_PAGE) + 1;
+    foot.innerHTML = page.total <= DEVICE_SOFTWARE_PAGE ? "" : `
+      <span>Hiển thị ${software.offset + 1}-${software.offset + page.items.length} trong ${page.total}</span>
+      <div class="pager">
+        <button class="btn btn-sm" data-sw="-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+        <span>Trang ${current}/${pagesTotal}</span>
+        <button class="btn btn-sm" data-sw="1" ${current >= pagesTotal ? "disabled" : ""}>Trang sau</button>
+      </div>`;
+    foot.hidden = page.total <= DEVICE_SOFTWARE_PAGE;
+  };
+
+  const draw = () => {
+    const name = d.hostname || `Thiết bị số ${d.id}`;
+    const hw = {
+      cpu_model: d.cpu_model, cpu_cores: d.cpu_cores, cpu_threads: d.cpu_threads, memory_mb: d.memory_mb,
+      disks: d.disks, nics: d.nics, bios_version: d.bios_version, manufacturer: d.manufacturer, model: d.model,
+      serial_number: d.serial_number,
+    };
+    const state = d.state === "linked"
+      ? `<span class="led s-ready">Đã gắn với tài sản</span> <a class="tape" href="#/assets/${d.asset.id}">${esc(d.asset.asset_tag)}</a>
+         <span>${esc(d.asset.name)}</span>${MATCHED_BY[d.matched_by] ? ` <span class="muted">· ${esc(MATCHED_BY[d.matched_by])}</span>` : ""}`
+      : `<span class="led s-maintenance">Chờ xác nhận</span><div class="device-reason">${esc(d.pending_reason || "")}</div>`;
+    box.innerHTML = `
+      <div class="page-head">
+        <div>
+          <a class="back" href="#/discovery/devices">← Thiết bị quét</a>
+          <h1 class="device-title ${d.hostname ? "mono" : ""}">${esc(name)}</h1>
+          <p class="subtitle">${esc(SCAN_DEVICE_TYPES[d.device_type] || d.device_type)} · do quét mạng phát hiện</p>
+        </div>
+        <div class="row-actions">
+          ${d.state === "pending" && canCreate && scanDeviceCreatable(d) ? `<button class="btn ${d.has_deep_data ? "btn-primary" : ""}" data-act="create">Tạo tài sản</button>` : ""}
+          ${d.state === "pending" && canLink ? `<button class="btn" data-act="link">Gắn vào tài sản có sẵn</button>` : ""}
+          ${d.state === "linked" && canLink ? `<button class="btn" data-act="unlink">Bỏ gắn</button>` : ""}
+        </div>
+      </div>
+      <section class="panel">
+        <h2>Thiết bị</h2>
+        <dl class="info device-info">
+          <dt>Tài sản</dt><dd>${state}</dd>
+          <dt>Địa chỉ IP gần nhất</dt><dd class="mono">${d.ip_address ? esc(d.ip_address) : "Chưa rõ"}</dd>
+          <dt>Địa chỉ MAC</dt><dd class="mono">${d.mac_address ? esc(d.mac_address) : "Chưa rõ"}</dd>
+          <dt>Lần quét gần nhất</dt><dd>${d.last_seen ? `${runLed(RUN_OUTCOMES, d.outcome)}${d.protocol ? ` qua ${esc(SCAN_PROTOCOLS[d.protocol] || d.protocol)}` : ""}
+            <span class="muted">lúc</span> <span class="mono">${esc(fmtServerSecond(d.last_seen))}</span>` : "Chưa rõ"}</dd>
+          <dt>Thấy lần đầu</dt><dd class="mono">${d.first_seen ? esc(fmtServerSecond(d.first_seen)) : "Chưa rõ"}</dd>
+        </dl>
+      </section>
+      <section class="panel panel-gap">
+        <div>
+          <h2>Dữ liệu quét sâu</h2>
+          <p class="note-hint">${!d.has_deep_data
+            ? "Chưa quét sâu được máy này lần nào, nên mới chỉ biết địa chỉ và loại thiết bị. Cấu hình và phần mềm có khi một phiên quét đăng nhập được vào máy."
+            : d.state === "linked"
+              ? "Dữ liệu của lần quét sâu gần nhất. Tài sản đang gắn agent thì hồ sơ kỹ thuật của tài sản lấy theo agent, không lấy theo dữ liệu này."
+              : "Dữ liệu của lần quét sâu gần nhất. Khi thiết bị được gắn hoặc được tạo thành tài sản, dữ liệu này được chép sang hồ sơ kỹ thuật của tài sản."}</p>
+        </div>
+        ${d.has_deep_data ? `
+        ${machineInfo({ hostname: d.hostname, os_name: d.os_name, os_version: d.os_version }, hw)}
+        ${d.bios_uuid || d.kernel ? `<dl class="info">
+          ${d.kernel ? `<dt>Nhân hệ điều hành</dt><dd class="mono">${esc(d.kernel)}</dd>` : ""}
+          ${d.bios_uuid ? `<dt>BIOS UUID</dt><dd class="mono">${esc(d.bios_uuid)}</dd>` : ""}
+        </dl>` : ""}` : ""}
+      </section>
+      <section class="panel table-panel">
+        <div class="toolbar"><h2>Các lần quét thấy máy này (${d.seen_total})</h2></div>
+        <div class="table-scroll"><table>
+          <thead><tr><th>Thời điểm</th><th>Địa chỉ IP</th><th>Mức quét / giao thức</th>${can("scan.view") ? "<th>Phiên quét</th>" : ""}</tr></thead>
+          <tbody>
+            ${d.seen.map(s => `
+              <tr>
+                <td class="mono">${esc(fmtServerSecond(s.scanned_at))}</td>
+                <td class="mono">${esc(s.ip_address)}</td>
+                <td>${runLed(RUN_OUTCOMES, s.outcome)}${s.protocol ? ` <span class="muted">qua ${esc(SCAN_PROTOCOLS[s.protocol] || s.protocol)}</span>` : ""}</td>
+                ${can("scan.view") ? `<td>${scanRunLink(s.run_id)}</td>` : ""}
+              </tr>`).join("")}
+          </tbody>
+        </table></div>
+        ${d.seen_total > d.seen.length ? `<p class="table-foot">Đang hiện ${d.seen.length} lần gần nhất trên ${d.seen_total} lần.</p>` : ""}
+      </section>
+      ${d.has_deep_data ? `
+      <section class="panel table-panel">
+        <div class="toolbar"><h2>Phần mềm đã cài (${d.software_count})</h2>
+          ${d.software_count ? `<label class="search">${icon("search")}
+            <input type="search" id="device-sw-q" placeholder="Lọc theo tên phần mềm" aria-label="Lọc phần mềm" autocomplete="off"></label>` : ""}
+        </div>
+        ${d.software_count ? `
+        <div class="table-scroll"><table>
+          <thead><tr><th>Tên</th><th>Phiên bản</th></tr></thead>
+          <tbody id="device-sw-rows"><tr><td colspan="2" class="wrap"><p class="note-hint">Đang tải…</p></td></tr></tbody>
+        </table></div>
+        <div class="table-foot" id="device-sw-foot" hidden></div>`
+        : `<p class="note-hint device-empty">Quét mạng chưa thu được danh sách phần mềm của máy này.</p>`}
+      </section>` : ""}`;
+
+    const q = box.querySelector("#device-sw-q");
+    if (q) {
+      let timer;
+      q.oninput = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { software.q = q.value.trim(); software.offset = 0; drawSoftware().catch(showError); }, 300);
+      };
+    }
+    if (box.querySelector("#device-sw-rows")) drawSoftware().catch(showError);
+  };
+
+  const load = async () => {
+    const data = await api(`/scan-devices/${id}`);
+    if ($app !== box || !box.isConnected) return;
+    d = data;
+    software.q = "";
+    software.offset = 0;
+    draw();
+  };
+  box.onclick = e => {
+    const act = e.target.closest("[data-act]"), sw = e.target.closest("[data-sw]");
+    if (act && d) scanDeviceAction(act.dataset.act, d, () => load().catch(showError));
+    if (sw) {
+      software.offset = Math.max(0, software.offset + Number(sw.dataset.sw) * DEVICE_SOFTWARE_PAGE);
+      drawSoftware().catch(showError);
+    }
+  };
+  await load();
+}
+
+// ===================== Phần mềm: đang cài, được phép / bị cấm, máy vi phạm, lịch sử cài / gỡ =====================
+// Phân loại của một TÊN phần mềm (mọi phiên bản): khóa của API (SoftwarePolicyChoice trong schemas.py) → [màu đèn, nhãn]
+const SOFTWARE_POLICIES = {
+  banned: ["broken", "Bị cấm"],
+  allowed: ["ready", "Được phép"],
+  unclassified: ["archived", "Chưa phân loại"],
+};
+// Một dòng lịch sử: khóa của API (SOFTWARE_INSTALL / SOFTWARE_REMOVE trong models.py) → [màu đèn, nhãn]
+const SOFTWARE_ACTIONS = { install: ["ready", "Cài"], remove: ["archived", "Gỡ"] };
+const SOFTWARE_PAGE_SIZE = 50;
+const ASSET_SOFTWARE_CHANGES = 50;  // số dòng lịch sử hiện ngay ở trang tài sản
+// Những gì đang lọc ở từng thẻ, giữ lại khi đổi thẻ rồi quay về
+const softwareView = {
+  installed: { q: "", policy: "", offset: 0 },
+  policy: { q: "", policy: "", offset: 0 },
+  violations: { q: "", offset: 0 },
+  changes: { q: "", action: "", offset: 0 },
+};
+let softwareRequest = 0;
+const softwareAssetCell = asset => `<a class="tape" href="#/assets/${asset.id}">${esc(asset.asset_tag)}</a><div class="cell-sub">${esc(asset.name)}</div>`;
+
+// Bốn thẻ của trang Phần mềm. Mỗi thẻ: đường dẫn, nhãn, câu mô tả, ô tìm, ô lọc (nếu có), API, đầu bảng và cách vẽ một dòng.
+const SOFTWARE_TABS = {
+  installed: {
+    path: "software", label: "Đang cài",
+    about: "Phần mềm đang cài trên các tài sản, theo báo cáo của agent và kết quả quét sâu. Tên là tên máy tự báo; phân loại gắn với tên và áp cho mọi phiên bản.",
+    search: "Tìm theo tên phần mềm", filter: ["policy", "Mọi phân loại", SOFTWARE_POLICIES],
+    url: v => `/software?${v.policy ? `policy=${v.policy}` : ""}`,
+    head: ["Tên phần mềm", "Số máy", "Số phiên bản", "Phân loại", ""],
+    empty: v => v.q || v.policy ? "Không có phần mềm nào khớp điều kiện lọc." : "Chưa có máy nào báo phần mềm. Danh sách có dữ liệu sau lần báo cáo đầu tiên của agent hoặc lần quét sâu đầu tiên.",
+    row: (s, i, manage) => `
+      <td class="wrap sw-name">${esc(s.name)}</td>
+      <td class="mono">${s.machines}</td>
+      <td class="mono muted">${s.versions}</td>
+      <td>${runLed(SOFTWARE_POLICIES, s.policy)}${softwareWhoLink(s, i)}</td>
+      <td><div class="row-actions">${manage ? softwarePolicyButtons(s.policy, i) : ""}</div></td>`,
+  },
+  policy: {
+    path: "software/policy", label: "Được phép / bị cấm",
+    about: "Các tên phần mềm đã được phân loại. Tên bị cấm khai báo được trước khi có máy nào cài; tên chưa có ở đây là chưa phân loại.",
+    search: "Tìm theo tên phần mềm", filter: ["policy", "Bị cấm và được phép", { banned: SOFTWARE_POLICIES.banned, allowed: SOFTWARE_POLICIES.allowed }],
+    url: v => `/software-policies?${v.policy ? `policy=${v.policy}` : ""}`,
+    head: ["Tên phần mềm", "Phân loại", "Số máy đang cài", ""],
+    empty: v => v.q || v.policy ? "Không có tên nào khớp điều kiện lọc." : "Chưa có tên phần mềm nào được phân loại.",
+    row: (s, i, manage) => `
+      <td class="wrap sw-name">${esc(s.name)}</td>
+      <td>${runLed(SOFTWARE_POLICIES, s.policy)}${softwareWhoLink(s, i)}</td>
+      <td class="mono">${s.machines}</td>
+      <td><div class="row-actions">${manage ? softwarePolicyButtons(s.policy, i) : ""}</div></td>`,
+  },
+  violations: {
+    path: "software/violations", label: "Máy vi phạm",
+    about: "Tài sản đang cài phần mềm bị cấm, mỗi dòng một phần mềm trên một máy. Máy gỡ phần mềm đó, hoặc tên được bỏ cấm, thì dòng tự mất ở lần kiểm kê sau.",
+    search: "Tìm theo tên phần mềm, mã hoặc tên tài sản",
+    url: () => "/software-violations?",
+    head: ["Tài sản", "Đang giao cho", "Phần mềm bị cấm", "Phát hiện lúc", "Thấy máy gần nhất"],
+    empty: v => v.q ? "Không có máy vi phạm nào khớp ô tìm." : "Không có máy nào đang cài phần mềm bị cấm.",
+    summary: page => page.total ? `${page.machines} máy đang cài phần mềm bị cấm, tổng cộng ${page.total} lượt cài.` : "",
+    row: v => `
+      <td class="wrap sw-asset">${softwareAssetCell(v.asset)}</td>
+      <td class="wrap">${v.holder ? esc(v.holder) : `<span class="muted">Chưa giao</span>`}</td>
+      <td class="wrap sw-name">${esc(v.name)}<div class="cell-sub mono">${esc(v.version || "Không rõ phiên bản")}</div></td>
+      <td>${v.detected_at ? `<span class="mono muted">${esc(fmtServerMinute(v.detected_at))}</span>` : `<span class="muted">Có từ lần kiểm kê đầu</span>`}</td>
+      <td class="mono muted">${esc(fmtServerMinute(v.last_seen))}</td>`,
+  },
+  changes: {
+    path: "software/changes", label: "Lịch sử cài / gỡ",
+    about: "Phần mềm được cài thêm hoặc gỡ đi giữa hai lần kiểm kê liên tiếp của cùng một máy. Lần kiểm kê đầu tiên của máy không tính là cài; nâng phiên bản hiện thành một dòng gỡ và một dòng cài.",
+    search: "Tìm theo tên phần mềm, mã hoặc tên tài sản", filter: ["action", "Cài và gỡ", SOFTWARE_ACTIONS],
+    url: v => `/software-changes?${v.action ? `action=${v.action}` : ""}`,
+    head: ["Phát hiện lúc", "Tài sản", "Phần mềm", "Phiên bản", "Thay đổi"],
+    empty: v => v.q || v.action ? "Không có thay đổi nào khớp điều kiện lọc." : "Chưa ghi nhận lần cài hay gỡ phần mềm nào.",
+    row: c => `
+      <td class="mono muted">${esc(fmtServerMinute(c.detected_at))}</td>
+      <td class="wrap sw-asset">${softwareAssetCell(c.asset)}</td>
+      <td class="wrap sw-name">${esc(c.name)}</td>
+      <td class="mono muted">${esc(c.version || "Không rõ")}</td>
+      <td>${runLed(SOFTWARE_ACTIONS, c.action)}</td>`,
+  },
+};
+
+// Dưới đèn "Bị cấm" của một tên đang có máy cài: lối sang thẻ Máy vi phạm, lọc sẵn theo tên đó
+const softwareWhoLink = (s, i) => s.policy === "banned" && s.machines
+  ? `<div class="cell-sub"><a href="#/software/violations" data-who="${i}">Xem máy vi phạm</a></div>` : "";
+
+// Nút đổi phân loại của một dòng: chỉ hiện hai lựa chọn khác với phân loại đang có
+function softwarePolicyButtons(current, i) {
+  const labels = { banned: "Cấm", allowed: "Cho phép", unclassified: "Bỏ phân loại" };
+  return Object.keys(labels).filter(key => key !== current)
+    .map(key => `<button class="btn btn-sm" data-set="${key}" data-i="${i}">${labels[key]}</button>`).join("");
+}
+
+// Phân loại một tên phần mềm rồi báo kết quả. Trả về true khi đã lưu.
+async function setSoftwarePolicy(name, policy, machines, form) {
+  if (policy === "banned" && machines &&
+      !confirm(`Cấm "${name}"? Phần mềm này đang cài trên ${machines} máy; những người quản lý danh sách sẽ nhận thông báo.`)) return false;
+  try {
+    const out = await api("/software-policies", { method: "PUT", body: { name, policy } });
+    toast({
+      banned: `Đã cấm ${out.name}` + (out.machines ? `. Đang cài trên ${out.machines} máy.` : ""),
+      allowed: `Đã cho phép ${out.name}`,
+      unclassified: `Đã bỏ phân loại ${out.name}`,
+    }[policy]);
+    refreshNotifications();
+    return true;
+  } catch (err) {
+    if (form) showFormError(form, err); else showError(err);
+    return false;
+  }
+}
+
+async function viewSoftware(tab) {
+  const box = $app, cfg = SOFTWARE_TABS[tab], view = softwareView[tab];
+  const manage = can("software.policy.manage");
+  let page = null;
+  const [field, all, options] = cfg.filter || [];
+  box.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Phần mềm</h1>
+        <p class="subtitle">${cfg.about}</p>
+      </div>
+    </div>
+    <nav class="tabs-line" aria-label="Các danh sách phần mềm">
+      ${Object.entries(SOFTWARE_TABS).map(([key, t]) => `<a href="#/${t.path}" class="${key === tab ? "active" : ""}" ${key === tab ? 'aria-current="page"' : ""}>${t.label}</a>`).join("")}
+    </nav>
+    ${tab === "policy" && manage ? `
+    <form id="policy-add" class="panel inline-form policy-add" novalidate autocomplete="off">
+      <label for="p-name"><span>Tên phần mềm <span class="req">*</span></span>
+        <input id="p-name" name="name" maxlength="255" spellcheck="false" placeholder="Đúng tên máy báo về, ví dụ uTorrent">
+        <small class="field-hint">So không phân biệt hoa thường và áp cho mọi phiên bản. Tên đã phân loại thì đổi phân loại của nó.</small>
+      </label>
+      <label for="p-policy" class="policy-choice"><span>Phân loại</span>
+        <select id="p-policy" name="policy">
+          <option value="banned">${SOFTWARE_POLICIES.banned[1]}</option>
+          <option value="allowed">${SOFTWARE_POLICIES.allowed[1]}</option>
+        </select>
+      </label>
+      <button class="btn btn-primary">Lưu phân loại</button>
+    </form>` : ""}
+    <section class="panel table-panel">
+      <form id="software-filter" class="toolbar" role="search">
+        <label class="search">${icon("search")}
+          <input name="q" placeholder="${cfg.search}" value="${esc(view.q)}" aria-label="${cfg.search}" autocomplete="off">
+        </label>
+        ${cfg.filter ? `<select name="pick" class="software-pick" aria-label="Lọc">
+          <option value="">${all}</option>
+          ${Object.entries(options).map(([key, [, label]]) => `<option value="${key}" ${view[field] === key ? "selected" : ""}>${label}</option>`).join("")}
+        </select>` : ""}
+      </form>
+      <div id="software-body"><div class="empty">Đang tải…</div></div>
+    </section>`;
+
+  const draw = () => {
+    const pages = Math.max(1, Math.ceil(page.total / SOFTWARE_PAGE_SIZE));
+    const current = Math.floor(view.offset / SOFTWARE_PAGE_SIZE) + 1;
+    const summary = cfg.summary ? cfg.summary(page) : "";
+    box.querySelector("#software-body").innerHTML = `
+      ${summary ? `<p class="table-note">${esc(summary)}</p>` : ""}
+      <div class="table-scroll"><table class="software-list sw-${tab}">
+        <thead><tr>${cfg.head.map(h => `<th>${h}</th>`).join("")}</tr></thead>
+        <tbody>${page.items.map((item, i) => `<tr>${cfg.row(item, i, manage)}</tr>`).join("") || emptyRow(cfg.head.length, cfg.empty(view))}</tbody>
+      </table></div>
+      ${page.total ? `<div class="table-foot">
+        <span>Hiển thị ${view.offset + 1}-${view.offset + page.items.length} trong ${page.total}</span>
+        ${page.total > SOFTWARE_PAGE_SIZE ? `<div class="pager">
+          <button class="btn btn-sm" data-turn="-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+          <span>Trang ${current}/${pages}</span>
+          <button class="btn btn-sm" data-turn="1" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+        </div>` : ""}
+      </div>` : ""}`;
+  };
+  const refresh = async () => {
+    const mine = ++softwareRequest;
+    const got = await api(`${cfg.url(view)}&q=${encodeURIComponent(view.q)}&limit=${SOFTWARE_PAGE_SIZE}&offset=${view.offset}`);
+    if (mine !== softwareRequest || $app !== box || !box.isConnected) return;
+    if (!got.items.length && view.offset > 0) {  // trang đang xem không còn dòng nào
+      view.offset = 0;
+      return refresh();
+    }
+    page = got;
+    draw();
+  };
+  const reload = () => refresh().catch(showError);
+
+  const form = box.querySelector("#software-filter");
+  let timer;
+  const apply = () => {
+    view.q = form.q.value.trim();
+    if (field) view[field] = form.pick.value;
+    view.offset = 0;
+    reload();
+  };
+  form.onsubmit = e => { e.preventDefault(); clearTimeout(timer); apply(); };
+  form.q.oninput = () => { clearTimeout(timer); timer = setTimeout(apply, 300); };
+  if (field) form.pick.onchange = apply;
+
+  box.querySelector("#software-body").onclick = async e => {
+    const turn = e.target.closest("[data-turn]"), set = e.target.closest("[data-set]"), who = e.target.closest("[data-who]");
+    if (turn) {
+      view.offset = Math.max(0, view.offset + Number(turn.dataset.turn) * SOFTWARE_PAGE_SIZE);
+      reload();
+    } else if (set && page) {
+      const item = page.items[Number(set.dataset.i)];
+      if (item && await setSoftwarePolicy(item.name, set.dataset.set, item.machines)) reload();
+    } else if (who && page) {  // sang thẻ Máy vi phạm, lọc sẵn theo tên phần mềm này
+      const item = page.items[Number(who.dataset.who)];
+      if (item) Object.assign(softwareView.violations, { q: item.name, offset: 0 });
+    }
+  };
+
+  const add = box.querySelector("#policy-add");
+  if (add) {
+    watchFieldErrors(add);
+    add.onsubmit = async e => {
+      e.preventDefault();
+      if (!checkFields(add, [{ name: "name", label: "tên phần mềm", required: true }])) return;
+      const name = add.name.value.trim();
+      // Số máy đang cài chưa biết ở đây: hỏi máy chủ trước để câu xác nhận nói đúng
+      let machines = 0;
+      if (add.policy.value === "banned") {
+        try {
+          const found = await api(`/software?q=${encodeURIComponent(name)}&limit=200`);
+          machines = (found.items.find(s => s.name.toLowerCase() === name.toLowerCase()) || { machines: 0 }).machines;
+        } catch (err) { showError(err); return; }
+      }
+      if (await setSoftwarePolicy(name, add.policy.value, machines, add)) {
+        add.reset();
+        reload();
+      }
+    };
+  }
+  await refresh();
+}
+
+// ===================== Thông báo =====================
+// Loại thông báo (hằng NOTIFY_* trong models.py) → [màu của chấm, tiêu đề ngắn]. Câu đầy đủ do máy chủ viết.
+const NOTIFY_KINDS = {
+  software_banned_found: ["bad", "Máy có phần mềm bị cấm"],
+  software_banned_marked: ["warn", "Phần mềm vừa bị cấm"],
+};
+const NOTIFY_PAGE_SIZE = 20;
+const NOTIFY_POLL_MS = 60000;  // nhịp hỏi lại số thông báo chưa đọc
+const notifyView = { unread: false, offset: 0 };
+let notifySeen = "";  // nội dung lần hỏi gần nhất, để chỉ vẽ lại thanh trên khi có gì đổi
+
+const notifyKind = n => NOTIFY_KINDS[n.kind] || ["mute", "Thông báo"];
+// Nơi một thông báo dẫn tới. Đường dẫn chỉ ghép từ id là số và các đường dẫn cố định, không lấy chuỗi nào của máy chủ.
+function notifyHref(n) {
+  if (n.asset) return `#/assets/${Number(n.asset.id)}`;
+  return n.kind === "software_banned_marked" && can("asset.view_all") ? "#/software/violations" : "#/notifications";
+}
+
+function resetNotifications() {
+  notifySeen = "";
+  M.counts.notifications = 0;
+  M.notify = { unread: 0, items: [] };
+}
+
+// Lấy 5 thông báo mới nhất và số chưa đọc cho cái chuông ở thanh trên và mục menu Thông báo. Gọi lúc đăng nhập,
+// mỗi lần mở một màn và theo nhịp NOTIFY_POLL_MS. Dùng fetch thẳng chứ không qua api(): một lần hỏi nền bị 401
+// không được tự bật màn đăng nhập đè lên form người dùng đang nhập dở; lỗi nào cũng bỏ qua, nhịp sau hỏi lại.
+async function refreshNotifications() {
+  const user = me;
+  if (!user) return;
+  let page;
+  try {
+    const res = await fetch("/api/notifications?limit=5");
+    if (!res.ok) return;
+    page = await res.json();
+  } catch { return; }
+  if (me !== user) return;  // đã đăng xuất hoặc đổi tài khoản trong lúc chờ
+  const seen = JSON.stringify(page);
+  if (seen === notifySeen) return;
+  notifySeen = seen;
+  M.counts.notifications = page.unread;
+  M.notify = {
+    unread: page.unread,
+    items: page.items.map(n => ({
+      id: n.id, title: notifyKind(n)[1], tone: notifyKind(n)[0], body: n.message,
+      at: fmtServerMinute(n.created_at), href: notifyHref(n), read: n.read,
+    })),
+  };
+  M.syncChrome();
+}
+
+// Đánh dấu đã đọc một thông báo vừa được bấm mở (ở cái chuông hoặc ở trang Thông báo). Không chặn việc chuyển trang.
+function openedNotification(id) {
+  api(`/notifications/${id}/read`, { method: "POST" }).then(refreshNotifications, () => {});
+}
+
+async function viewNotifications() {
+  const box = $app;
+  let page = null;
+  const item = n => {
+    const [tone, title] = notifyKind(n), href = notifyHref(n);
+    const link = n.asset ? `Mở tài sản ${esc(n.asset.asset_tag)}` : href === "#/software/violations" ? "Xem các máy vi phạm" : "";
+    return `
+      <li class="notice t-${tone} ${n.read ? "" : "unread"}">
+        <span class="mark" aria-hidden="true"></span>
+        <div class="notice-main">
+          <div class="notice-title">${esc(title)}${n.read ? "" : ` <span class="notice-new">Chưa đọc</span>`}</div>
+          <div class="notice-body">${esc(n.message)}</div>
+          <div class="notice-meta"><time class="mono">${esc(fmtServerMinute(n.created_at))}</time>${link ? ` · <a href="${href}" data-notif-id="${n.id}">${link}</a>` : ""}</div>
+        </div>
+        ${n.read ? "" : `<button class="btn btn-sm" data-read="${n.id}">Đánh dấu đã đọc</button>`}
+      </li>`;
+  };
+  const draw = () => {
+    const pages = Math.max(1, Math.ceil(page.total / NOTIFY_PAGE_SIZE));
+    const current = Math.floor(notifyView.offset / NOTIFY_PAGE_SIZE) + 1;
+    box.innerHTML = `
+      <div class="page-head">
+        <div>
+          <h1>Thông báo</h1>
+          <p class="subtitle">${page.unread ? `${page.unread} thông báo chưa đọc.` : "Không có thông báo nào chưa đọc."}</p>
+        </div>
+        ${page.unread ? `<button class="btn" data-read-all>Đánh dấu tất cả đã đọc</button>` : ""}
+      </div>
+      <section class="panel table-panel">
+        <div class="toolbar">
+          <div class="tabs-line tabs-plain" role="group" aria-label="Lọc thông báo">
+            <button type="button" data-show="all" class="${notifyView.unread ? "" : "active"}">Tất cả</button>
+            <button type="button" data-show="unread" class="${notifyView.unread ? "active" : ""}">Chưa đọc${page.unread ? ` (${page.unread})` : ""}</button>
+          </div>
+        </div>
+        ${page.items.length ? `<ol class="notices">${page.items.map(item).join("")}</ol>`
+          : `<div class="empty">${notifyView.unread ? "Không có thông báo nào chưa đọc." : "Chưa có thông báo nào."}</div>`}
+        ${page.total > NOTIFY_PAGE_SIZE ? `<div class="table-foot">
+          <span>Hiển thị ${notifyView.offset + 1}-${notifyView.offset + page.items.length} trong ${page.total}</span>
+          <div class="pager">
+            <button class="btn btn-sm" data-turn="-1" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+            <span>Trang ${current}/${pages}</span>
+            <button class="btn btn-sm" data-turn="1" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+          </div>
+        </div>` : ""}
+      </section>`;
+  };
+  const refresh = async () => {
+    const got = await api(`/notifications?limit=${NOTIFY_PAGE_SIZE}&offset=${notifyView.offset}${notifyView.unread ? "&unread=true" : ""}`);
+    if ($app !== box || !box.isConnected) return;
+    if (!got.items.length && notifyView.offset > 0) {
+      notifyView.offset = 0;
+      return refresh();
+    }
+    page = got;
+    draw();
+  };
+  const reload = () => refresh().then(refreshNotifications).catch(showError);
+  box.onclick = async e => {
+    const show = e.target.closest("[data-show]"), turn = e.target.closest("[data-turn]"), read = e.target.closest("[data-read]");
+    try {
+      if (show) {
+        notifyView.unread = show.dataset.show === "unread";
+        notifyView.offset = 0;
+      } else if (turn) {
+        notifyView.offset = Math.max(0, notifyView.offset + Number(turn.dataset.turn) * NOTIFY_PAGE_SIZE);
+      } else if (read) {
+        await api(`/notifications/${Number(read.dataset.read)}/read`, { method: "POST" });
+      } else if (e.target.closest("[data-read-all]")) {
+        const out = await api("/notifications/read-all", { method: "POST" });
+        toast(`Đã đánh dấu ${out.marked} thông báo là đã đọc`);
+      } else return;
+    } catch (err) { showError(err); return; }
+    reload();
+  };
+  await refresh();
+}
+
 // ===================== Đăng ký màn thật với khung trang =====================
 // Mỗi dòng: [đường dẫn sau "#/", hàm vẽ, quyền cần có để mở (nếu có), mục menu được tô đậm, tiêu đề tab].
 // Tham số :id chỉ khớp số. Điều hướng, kiểm tra quyền mở trang và khung trang do core.js lo.
@@ -2745,6 +3496,8 @@ const routes = [
   ["locations", () => viewSimple(SIMPLE.locations), "asset.view_all", "locations", "Vị trí"],
   ["categories", () => viewSimple(SIMPLE.categories), "asset.view_all", "categories", "Danh mục"],
   ["agents", () => viewAgents(), "asset.view_all", "agents", "Agent"],
+  ["discovery/devices", () => viewScanDevices(), "asset.view_all", "discovery/devices", "Thiết bị quét"],
+  ["discovery/devices/:id", p => viewScanDevice(Number(p.id)), "asset.view_all", "discovery/devices", "Thiết bị quét"],
   ["discovery/targets", () => viewScanTargets(), "scan.view", "discovery/targets", "Mục tiêu và lịch quét"],
   ["discovery/targets/new", () => viewScanTargetForm(null), "scan.manage", "discovery/targets", "Thêm mục tiêu quét"],
   ["discovery/targets/:id", p => viewScanTargetForm(Number(p.id)), "scan.manage", "discovery/targets", "Sửa mục tiêu quét"],
@@ -2753,6 +3506,11 @@ const routes = [
   ["discovery/credentials", () => viewScanCredentials(), "scan.credential.manage", "discovery/credentials", "Thông tin xác thực"],
   ["discovery/credentials/new", () => viewScanCredentialForm(null), "scan.credential.manage", "discovery/credentials", "Thêm thông tin xác thực"],
   ["discovery/credentials/:id", p => viewScanCredentialForm(Number(p.id)), "scan.credential.manage", "discovery/credentials", "Sửa thông tin xác thực"],
+  ["software", () => viewSoftware("installed"), "asset.view_all", "software", "Phần mềm"],
+  ["software/policy", () => viewSoftware("policy"), "asset.view_all", "software", "Phần mềm được phép / bị cấm"],
+  ["software/violations", () => viewSoftware("violations"), "asset.view_all", "software", "Máy vi phạm"],
+  ["software/changes", () => viewSoftware("changes"), "asset.view_all", "software", "Lịch sử cài / gỡ phần mềm"],
+  ["notifications", () => viewNotifications(), null, "notifications", "Thông báo"],
   ["users", () => viewUsers(), "user.manage", "users", "Tài khoản"],
   ["settings", () => viewSettings(), null, null, "Cài đặt"],
 ];
@@ -2761,6 +3519,7 @@ for (const [path, view, perm, nav, title] of routes) M.real(path, { view, perm, 
 // core.js đã vẽ khung và một ô #app trống; vẽ nội dung của màn thật vào đó
 M.hooks.open = async (def, params) => {
   const box = ($app = document.getElementById("app"));
+  refreshNotifications();
   try {
     await def.view(params);
   } catch (err) {
@@ -2781,10 +3540,16 @@ async function start() {
   refreshPendingCount();
   M.refresh();
 }
+// Nhịp hỏi lại thông báo chạy suốt đời trang, kể cả khi trang mở ra ở màn đăng nhập (start() dừng sớm
+// vì 401): refreshNotifications tự bỏ qua khi chưa có tài khoản đăng nhập.
+setInterval(() => { if (!document.hidden) refreshNotifications(); }, NOTIFY_POLL_MS);
 
 document.addEventListener("click", e => {
   // Nút chọn giao diện nằm trong trang Cài đặt (vẽ lại mỗi lần mở) nên bắt sự kiện ở document
   const themeBtn = e.target.closest("[data-theme-btn]");
   if (themeBtn) M.setTheme(themeBtn.dataset.themeBtn);
+  // Một dòng thông báo vừa được bấm mở: ở cái chuông trên thanh trên (do core.js vẽ) hoặc ở trang Thông báo
+  const note = e.target.closest("[data-notif-id]");
+  if (note && me) openedNotification(Number(note.dataset.notifId));
 });
 start();

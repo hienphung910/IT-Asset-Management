@@ -1,8 +1,9 @@
-"""Lưu kết quả quét một máy vào các bảng scan_device* và scan_result (NV-1.1.3, đợt 1).
+"""Lưu kết quả quét một máy vào các bảng scan_device* và scan_result (NV-1.1.3).
 
-Không hàm nào ở đây tự commit: services/scan_runs.py gọi `store` cho từng máy rồi commit. Đợt 1
-chỉ ghi dữ liệu của NGUỒN (thiết bị do quét phát hiện); không đọc và không ghi bảng asset. Thiết
-bị mới nhận một dòng scan_device_pending với lý do trung tính; việc so khớp với tài sản là đợt 2.
+Không hàm nào ở đây tự commit: services/scan_runs.py gọi `store` cho từng máy rồi commit. Tệp
+này chỉ ghi dữ liệu của NGUỒN (thiết bị do quét phát hiện); không đọc và không ghi bảng asset.
+Thiết bị mới nhận một dòng scan_device_pending với lý do trung tính; việc so khớp với tài sản và
+ghi vào tài sản nằm ở services/scan_merge.py, chạy ngay sau `store` trong cùng transaction.
 
 Nhận ra thiết bị (`find_device`):
 1. Kết quả có MAC và đã có thiết bị mang MAC đó: là thiết bị đó, dù lần này nó ở địa chỉ khác.
@@ -33,8 +34,9 @@ from ..scanner.errors import HOST_KEY
 from ..scanner.report import clean_mac
 from . import audit
 from .custody import BusinessError
+from .inventory import meaningful
 
-# Lý do chờ của thiết bị mới ở đợt 1: chưa có bước so khớp nào chạy
+# Lý do chờ của thiết bị vừa tạo, trước khi bước so khớp (scan_merge.merge) chạy lần đầu
 PENDING_REASON = "Chưa so khớp với tài sản nào."
 MESSAGE_MAX = 500      # scan_result_message.message
 FINGERPRINT_MAX = 120  # scan_device_ssh_key.fingerprint
@@ -140,14 +142,37 @@ def _seen_in_run(db: Session, run_id: int, device: ScanDevice) -> ScanResult | N
     return db.scalar(select(ScanResult).where(ScanResult.run_id == run_id, ScanResult.device_id == device.id))
 
 
-def find_device(db: Session, run_id: int, ip: str, mac: str | None) -> ScanDevice | None:
-    """Thiết bị đã biết ứng với một kết quả, theo ba quy tắc ở đầu tệp; None = thiết bị mới."""
+def _is_another_machine(db: Session, device: ScanDevice, report: dict | None) -> bool:
+    """Thiết bị chỉ nhận ra được nhờ IP: báo cáo quét sâu vừa nhận có mâu thuẫn với định danh đã
+    lưu của thiết bị đó không. Mâu thuẫn = cả hai bên đều có serial (hoặc BIOS UUID) có nghĩa mà
+    khác nhau. Bên nào thiếu thì không coi là mâu thuẫn."""
+    if not isinstance(report, dict):
+        return False
+    stored = db.execute(select(ScanDeviceIdentity).where(ScanDeviceIdentity.device_id == device.id)
+                        .execution_options(populate_existing=True)).scalar_one_or_none()
+    if stored is None:
+        return False
+    for field in ("serial_number", "bios_uuid"):
+        old, new = meaningful(getattr(stored, field)), meaningful(_fit(ScanDeviceIdentity, field, report.get(field)))
+        if old and new and old.lower() != new.lower():
+            return True
+    return False
+
+
+def find_device(db: Session, run_id: int, ip: str, mac: str | None,
+                report: dict | None = None) -> ScanDevice | None:
+    """Thiết bị đã biết ứng với một kết quả, theo ba quy tắc ở đầu tệp; None = thiết bị mới.
+
+    `report` là báo cáo của kết quả quét sâu (None với kết quả chưa quét sâu). Ở hai nhánh chỉ
+    dựa vào IP, thiết bị đang ở IP đó mà serial hoặc BIOS UUID đã lưu khác báo cáo này thì là máy
+    khác vừa nhận IP: tạo thiết bị mới, không nhận MAC vào và không ghi đè dữ liệu của thiết bị cũ."""
     at_ip = latest_device_at(db, ip)
     if mac:
         by_mac = db.scalar(select(ScanDevice).where(ScanDevice.mac_address == mac))
         if by_mac is not None:
             return by_mac
-        if at_ip is not None and at_ip.mac_address is None and _seen_in_run(db, run_id, at_ip) is None:
+        if at_ip is not None and at_ip.mac_address is None and _seen_in_run(db, run_id, at_ip) is None \
+                and not _is_another_machine(db, at_ip, report):
             at_ip.mac_address = mac  # cùng một máy, nay mới biết MAC
             return at_ip
         return None
@@ -155,7 +180,15 @@ def find_device(db: Session, run_id: int, ip: str, mac: str | None) -> ScanDevic
     # phiên này thì không đủ căn cứ để nói hai địa chỉ là một máy: coi là thiết bị mới.
     if at_ip is not None and _seen_in_run(db, run_id, at_ip) is not None:
         return None
+    if at_ip is not None and _is_another_machine(db, at_ip, report):
+        return None
     return at_ip
+
+
+def lock_device(db: Session, device_id: int) -> None:
+    """Khóa dòng scan_device (SELECT … FOR UPDATE; SQLite bỏ qua). Mọi đường ghi vào một thiết bị
+    và tài sản của nó đều khóa theo cùng thứ tự: dòng thiết bị trước, dòng asset sau."""
+    db.execute(select(ScanDevice.id).where(ScanDevice.id == device_id).with_for_update())
 
 
 # ----- Dữ liệu quét sâu -----
@@ -225,9 +258,10 @@ def _sync_nics(device: ScanDevice, nics: list[dict]) -> None:
         device.nics.remove(row)
 
 
-def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> None:
+def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> list[tuple[str, str]]:
     """Phần mềm theo lần quét sâu gần nhất: xóa dòng không còn, thêm dòng mới, dòng không đổi thì
-    không đụng tới. Bảng không có unique nên tự bảo đảm không lặp (tên, phiên bản)."""
+    không đụng tới. Bảng không có unique nên tự bảo đảm không lặp (tên, phiên bản). Trả về danh
+    sách (tên, phiên bản) ĐANG LƯU trước lần ghi này."""
     wanted: dict[tuple[str, str], None] = {}
     for item in software:
         if not isinstance(item, dict):
@@ -237,10 +271,12 @@ def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> Non
             wanted[(name, _fit(ScanDeviceSoftware, "version", item.get("version")) or "")] = None
     kept: set[tuple[str, str]] = set()
     stale: list[int] = []
+    before: list[tuple[str, str]] = []
     rows = db.execute(select(ScanDeviceSoftware.id, ScanDeviceSoftware.name, ScanDeviceSoftware.version)
                       .where(ScanDeviceSoftware.device_id == device.id))
     for row_id, name, version in rows:
         key = (name, version)
+        before.append(key)
         if key in wanted and key not in kept:
             kept.add(key)
         else:
@@ -249,26 +285,32 @@ def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> Non
         db.execute(delete(ScanDeviceSoftware).where(ScanDeviceSoftware.id.in_(stale[start:start + DELETE_CHUNK])))
     db.add_all(ScanDeviceSoftware(device_id=device.id, name=name, version=version)
                for name, version in wanted if (name, version) not in kept)
+    return before
 
 
-def store_deep(db: Session, device: ScanDevice, report: dict, software: list[dict] | None) -> None:
+def store_deep(db: Session, device: ScanDevice, report: dict,
+               software: list[dict] | None) -> list[tuple[str, str]] | None:
     """Ghi dữ liệu của một lần quét sâu vào bảy bảng scan_device_*. `software is None` nghĩa là
     lần này KHÔNG THU ĐƯỢC danh sách phần mềm: giữ nguyên phần mềm đã lưu. Danh sách rỗng mới
-    nghĩa là máy không có phần mềm nào."""
+    nghĩa là máy không có phần mềm nào.
+
+    Trả về danh sách phần mềm của thiết bị TRƯỚC lần ghi này (None khi lần này không ghi phần
+    mềm): `scan_merge.merge` cần nó để biết phần chênh trên tài sản là cài / gỡ thật hay chỉ là
+    chỗ khác nhau giữa hai nguồn."""
     _set_row(device, "identity", ScanDeviceIdentity, IDENTITY_FIELDS, report)
     _set_row(device, "os", ScanDeviceOs, OS_FIELDS, report)
     _set_row(device, "compute", ScanDeviceCompute, COMPUTE_FIELDS, report)
     _sync_disks(device, report.get("disks") or [])
     _sync_nics(device, report.get("nics") or [])
-    if software is not None:
-        _sync_software(db, device, software)
+    return _sync_software(db, device, software) if software is not None else None
 
 
-def deep_report(db: Session, device: ScanDevice) -> dict | None:
+def deep_report(db: Session, device: ScanDevice, *, software: bool = True) -> dict | None:
     """Dựng lại dict cùng dạng báo cáo của agent (AgentReportIn, kể cả `software`) từ dữ liệu
-    quét sâu đã lưu của một thiết bị; None khi thiết bị chưa quét sâu lần nào. Đợt 2 dùng hàm này
-    để so khớp và chép dữ liệu sang tài sản bằng cùng đường với báo cáo của agent. `ip_address`
-    không có ở đây: IP gần nhất nằm ở scan_result."""
+    quét sâu đã lưu của một thiết bị; None khi thiết bị chưa quét sâu lần nào. scan_merge dùng hàm
+    này để so khớp và chép dữ liệu sang tài sản bằng cùng đường với báo cáo của agent. `ip_address`
+    không có ở đây: IP gần nhất nằm ở scan_result. `software=False` thì bỏ khóa `software` (một
+    máy có hàng nghìn dòng; bước so khớp không cần tới)."""
     if device.identity is None and device.os is None and device.compute is None:
         return None
     report: dict = {"hostname": device.hostname, "mac_address": device.mac_address}
@@ -279,6 +321,8 @@ def deep_report(db: Session, device: ScanDevice) -> dict | None:
                        for d in sorted(device.disks, key=lambda d: d.id)]
     report["nics"] = [{"name": n.name, "mac": n.mac, "ipv4": sorted(a.ipv4 for a in n.addresses)}
                       for n in sorted(device.nics, key=lambda n: n.id)]
+    if not software:
+        return report
     rows = db.execute(select(ScanDeviceSoftware.name, ScanDeviceSoftware.version)
                       .where(ScanDeviceSoftware.device_id == device.id)
                       .order_by(ScanDeviceSoftware.name, ScanDeviceSoftware.version))
@@ -339,9 +383,12 @@ def _also_at(text: str | None, ip: str) -> str | None:
 
 # ----- Lưu một kết quả -----
 
-def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool, now: datetime) -> ScanResult:
+def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
+          now: datetime) -> tuple[ScanResult, list[tuple[str, str]] | None]:
     """Lưu kết quả của một máy đang sống: nhận ra hoặc tạo thiết bị, ghi dữ liệu quét sâu (nếu
-    có), ghi khóa máy chủ SSH vừa thấy, rồi ghi dòng scan_result (kèm câu lý do).
+    có), ghi khóa máy chủ SSH vừa thấy, rồi ghi dòng scan_result (kèm câu lý do). Trả về dòng
+    scan_result và danh sách phần mềm của thiết bị trước lần ghi này (xem `store_deep`; None khi
+    lần này không ghi phần mềm), để chuyển cho `scan_merge.merge`.
 
     `key_was_passed`: phiên này có truyền khóa đã duyệt nào cho IP của kết quả không; quyết định
     câu "chưa duyệt khóa" hay "khóa đã đổi".
@@ -354,7 +401,10 @@ def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
     hostname = _fit(ScanDevice, "hostname", result.hostname)
     device_type = result.device_type if result.device_type in DEVICE_TYPES else "unknown"
 
-    device = find_device(db, run_id, result.ip, mac)
+    deep = outcome == RESULT_DEEP and isinstance(result.report, dict)
+    device = find_device(db, run_id, result.ip, mac, result.report if deep else None)
+    if device is not None:
+        lock_device(db, device.id)
     if device is None:
         device = ScanDevice(mac_address=mac, hostname=hostname, device_type=device_type)
         device.pending = ScanDevicePending(reason=PENDING_REASON)
@@ -373,8 +423,7 @@ def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
         if device_type != "unknown" and device.device_type == "unknown":
             device.device_type = device_type
 
-    if outcome == RESULT_DEEP and isinstance(result.report, dict):
-        store_deep(db, device, result.report, result.software)
+    software_before = store_deep(db, device, result.report, result.software) if deep else None
 
     fingerprint = _fingerprint(result.ssh_host_key)
     message = _message(result, device, fingerprint, key_was_passed)
@@ -401,4 +450,4 @@ def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
     elif row.note is not None:
         row.note.message = _also_at(row.note.message, result.ip)
     db.flush()
-    return row
+    return row, software_before

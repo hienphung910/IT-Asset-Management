@@ -147,3 +147,39 @@ def register_users(server: Server, admin: Client, roles) -> dict:
         assert status == 200
         users[role] = (user["id"], Client(server).login(username, USER_PASSWORD))
     return users
+
+
+def random_mac() -> str:
+    """Một MAC ngẫu nhiên dạng chuẩn aa:bb:cc:dd:ee:ff (bit "tự đặt" bật, không trùng card thật)."""
+    return ":".join(f"{b:02x}" for b in (0x02, *os.urandom(5)))
+
+
+class AgentMachine:
+    """Một máy trạm giả: kết nạp bằng mã kết nạp rồi gửi báo cáo bằng token riêng, đúng hai lời
+    gọi mà server/agent/itam_agent.py thực hiện. Không giữ cookie đăng nhập nào."""
+
+    def __init__(self, server: Server, code: str, *, hostname: str | None = None, platform: str = "linux"):
+        self.base = f"http://127.0.0.1:{server.port}"
+        status, data = self._post("/api/agent/enroll", {
+            "code": code, "hostname": hostname, "platform": platform, "agent_version": "0.0-test"})
+        assert status == 201, (status, data)
+        self.id, self.token = data["agent_id"], data["token"]
+
+    def _post(self, path: str, body: dict, token: str | None = None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        request = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
+                                         headers=headers)
+        try:
+            with urllib.request.urlopen(request) as response:
+                status, content = response.status, response.read().decode()
+        except urllib.error.HTTPError as err:
+            with err:
+                status, content = err.code, err.read().decode()
+        Client.seen.append(content)
+        return status, (json.loads(content) if content else None)
+
+    def report(self, **fields):
+        """Gửi một báo cáo; trả (mã HTTP, nội dung)."""
+        return self._post("/api/agent/report", fields, self.token)
