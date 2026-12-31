@@ -288,6 +288,11 @@ function showFormError(form, err) {
 const listState = { q: "", status: "", page: 1 };
 const PAGE_SIZE = 20;
 let listRequest = 0;
+// Tên máy và IP thuộc hồ sơ kỹ thuật: server chỉ tìm theo hai trường đó cho tài khoản xem được mọi
+// tài sản, nên ô tìm của vai trò Nhân viên không nhắc tới chúng
+const assetSearchHint = () => seesAll()
+  ? "Tìm theo mã, tên, serial, hãng, model, người giữ, tên máy hoặc IP"
+  : "Tìm theo mã, tên, serial, hãng, model hoặc người giữ";
 
 async function viewAssetList() {
   $app.innerHTML = `
@@ -299,7 +304,7 @@ async function viewAssetList() {
     <section class="panel table-panel">
       <form id="filter" class="toolbar" role="search">
         <label class="search">${icon("search")}
-          <input name="q" id="asset-q" placeholder="Tìm theo mã, tên, serial, hãng, model hoặc người giữ" value="${esc(listState.q)}" aria-label="Tìm tài sản">
+          <input name="q" id="asset-q" placeholder="${assetSearchHint()}" value="${esc(listState.q)}" aria-label="Tìm tài sản">
         </label>
       </form>
       <div class="table-scroll"><table>
@@ -1672,7 +1677,7 @@ function linkDialog({ name, about, taken, url, done, noun = "máy" }) {
           ${about ? `<div class="cell-sub">${esc(about)}</div>` : ""}
         </div>
         <label class="search">${icon("search")}
-          <input name="q" placeholder="Tìm theo mã, tên, serial, hãng, model hoặc người giữ" autocomplete="off"
+          <input name="q" placeholder="${assetSearchHint()}" autocomplete="off"
                  aria-label="Tìm tài sản" aria-controls="pick-list" autofocus>
         </label>
         <div class="pick-list" id="pick-list" role="listbox" aria-label="Tài sản"></div>

@@ -122,6 +122,14 @@ def _check_unique(db: Session, tag: str | None, serial: str | None, exclude_id: 
             raise HTTPException(409, {"message": f"Serial {serial} đã gắn với tài sản {other.asset_tag}.", "field": "serial_number"})
 
 
+def _contains(text: str) -> str:
+    """Mẫu LIKE "có chứa", coi % và _ người dùng gõ là chữ thường. Ký tự thoát là "|" chứ không
+    phải dấu gạch chéo ngược, vì MySQL và SQLite hiểu dấu đó trong chuỗi theo hai cách khác nhau."""
+    for char in ("|", "%", "_"):
+        text = text.replace(char, "|" + char)
+    return "%" + text + "%"
+
+
 @router.get("", response_model=AssetPage)
 def list_assets(
     q: str | None = None,
@@ -141,18 +149,31 @@ def list_assets(
         .outerjoin(Manufacturer, AssetModel.manufacturer_id == Manufacturer.id),
         viewer,
     )
+    # Tên máy và IP thuộc hồ sơ kỹ thuật, vai trò Nhân viên không được thấy kể cả với máy của mình.
+    # Thiếu quyền thì hai trường này không có mặt trong câu truy vấn, nên tổng số, phân trang và
+    # các bộ lọc khác cũng không cho đoán ra chúng bằng cách gõ thử.
+    technical = has_permission(viewer.role, VIEW_ALL)
     # Tách từ khóa theo khoảng trắng; mỗi từ phải khớp ít nhất một trường, không cần liền nhau
     # (gõ "dell 5420" vẫn ra Dell Latitude 5420). Giới hạn số từ để câu truy vấn không phình ra.
     for word in (q or "").split()[:8]:
         like = f"%{word}%"
-        stmt = stmt.where(or_(
+        fields = [
             Asset.asset_tag.like(like),
             Asset.name.like(like),
             Asset.serial_number.like(like),
             Employee.full_name.like(like),
             Manufacturer.name.like(like),
             AssetModel.name.like(like),
-        ))
+        ]
+        if technical:
+            # Chỉ tên máy và IP đang dùng của tài sản (cột của bảng asset, không thêm join nên
+            # không nhân đôi dòng); địa chỉ của các card khác nằm trong asset.hardware, không tìm.
+            pattern = _contains(word.lower())
+            fields += [
+                func.lower(Asset.hostname).like(pattern, escape="|"),
+                func.lower(Asset.ip_address).like(pattern, escape="|"),
+            ]
+        stmt = stmt.where(or_(*fields))
     if status:
         stmt = stmt.where(Asset.status == status)
     if category_id:
