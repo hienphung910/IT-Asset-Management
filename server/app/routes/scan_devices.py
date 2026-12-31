@@ -278,7 +278,8 @@ def create_asset_from_device(device_id: int, db: Session = Depends(get_db),
     bao giờ tự tạo tài sản; đây là "thêm tài sản" nên cần asset.write. Serial, hãng và model lấy từ
     dữ liệu quét sâu, sửa lại được như mọi tài sản. Thiết bị chỉ quét nông vẫn tạo được nếu đã
     biết địa chỉ MAC (tài sản khi đó chỉ có tên và địa chỉ MAC của thiết bị; cấu hình và phần mềm
-    có từ lần quét sâu đầu tiên)."""
+    có từ lần quét sâu đầu tiên). Một tài sản khác đang mang đúng MAC đó thì tài sản mới không
+    nhận MAC (`scan_merge.gives_mac`)."""
     device = _get_device(db, device_id, lock=True)
     _require_pending(db, device)
     stored = scan_results.deep_report(db, device, software=False)

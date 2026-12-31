@@ -16,7 +16,7 @@ ITAM_TEST_DATABASE_URL) vẫn được.
 import os
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.models import Asset, CustodyLog, ScanDevice, ScanDevicePending, ScanDeviceSshKeySeen, ScanResult
 from app.services import scan_merge
@@ -618,6 +618,79 @@ class ShallowMacTests(ApiTestCase):
 
         self.only_mac_and_sightings(asset, mac)  # lần gắn không phải của người: MAC là của tài sản
         self.assertEqual(self.custody(asset.id)[-1][2], self.UNLINK.format(self.ip(1)))
+
+    def carrying(self, mac: str) -> list[int]:
+        """Id của mọi tài sản đang mang địa chỉ MAC này (so không phân biệt hoa thường)."""
+        return sorted(self.fresh().scalars(select(Asset.id).where(func.lower(Asset.mac_address) == mac.lower())))
+
+    def auto_linked_then_unlinked(self, last: int, mac: str) -> tuple[Asset, ScanDevice]:
+        """Tài sản A mang MAC, thiết bị nông tự gắn vào A theo MAC, rồi một người bỏ gắn: A giữ MAC
+        (lần gắn không phải của người), thiết bị về chờ và không tự gắn lại."""
+        first = self.make_asset(mac_address=mac)
+        self.shallow_host(last, mac=mac)
+        self.scan(last)
+        device = self.assert_linked(last, first, "mac")
+        self.ok(self.unlink(device.id))
+        self.assertEqual(self.carrying(mac), [first.id])
+        return first, device
+
+    def test_created_asset_takes_no_mac_that_another_asset_carries(self):
+        """Thiết bị tự gắn theo MAC vào A, người bỏ gắn rồi tạo tài sản B từ chính thiết bị đó: B
+        không nhận MAC, A giữ nguyên, không có hai tài sản cùng MAC. Agent thật cài sau trên máy đó
+        vì vậy tự gắn theo MAC vào A, tài sản duy nhất còn mang địa chỉ ấy."""
+        mac, host = rand_mac(), "may-" + rand()
+        first, device = self.auto_linked_then_unlinked(1, mac)
+        before = self.snapshot(first)
+
+        created = self.ok(self.create(device.id, "manager"), 201)
+
+        second = self.fresh().get(Asset, created["asset"]["id"])
+        self.assertNotEqual(second.id, first.id)
+        self.assert_linked(1, second, "created")
+        self.only_mac_and_sightings(second, None)
+        self.assertEqual(self.snapshot(first), before)
+        self.assertEqual(self.carrying(mac), [first.id])
+        self.scan(1)  # phiên sau thấy lại máy: vẫn không ghi MAC
+        self.only_mac_and_sightings(second, None)
+        self.assertEqual(self.carrying(mac), [first.id])
+
+        machine = AgentMachine(self.server, self.code, hostname=host)
+        raw = mac.replace(":", "-").upper()
+        self.ok(machine.report(hostname=host, serial_number=serial(), mac_address=raw,
+                               nics=[{"name": "Ethernet", "mac": raw, "ipv4": ["10.9.9.9"]}]))
+        agent = self.ok(self.admin.call("GET", f"/api/agents/{machine.id}"))
+        self.assertEqual((agent["asset"]["id"], agent["matched_by"], agent["pending_reason"]), (first.id, "mac", None))
+        self.assertEqual(self.carrying(mac), [first.id])
+
+        # Bỏ gắn B: B không mang MAC nào nên không có gì để xóa, và MAC của A không bị đụng tới
+        self.ok(self.unlink(device.id))
+        self.assertEqual(self.custody(second.id)[-1][2], self.UNLINK.format(self.ip(1)))
+        self.assertEqual(self.carrying(mac), [first.id])
+
+    def test_manual_link_writes_no_mac_that_another_asset_carries(self):
+        mac = rand_mac()
+        first, device = self.auto_linked_then_unlinked(1, mac)
+        # MAC của A viết hoa (dữ liệu cũ, nhập ngoài luồng chuẩn hóa): vẫn là cùng một địa chỉ
+        db = self.fresh()
+        db.get(Asset, first.id).mac_address = mac.upper()
+        db.commit()
+        before = self.snapshot(first)
+        other = self.api_asset()
+        managed = self.snapshot(other, MANAGED)
+
+        self.ok(self.link(device.id, other.asset_tag, "manager"))
+
+        self.assert_linked(1, other, "manual")
+        self.only_mac_and_sightings(other, None)
+        self.assertEqual(self.snapshot(other, MANAGED), managed)
+        self.assertEqual(self.snapshot(first), before)
+        self.assertEqual(self.carrying(mac), [first.id])
+        self.assertEqual(self.custody(other.id)[-1],
+                         ("scan_link", self.user_id("manager"), f"Gắn với thiết bị {self.ip(1)} do quét mạng phát hiện"))
+
+        self.ok(self.unlink(device.id, "manager"))
+        self.assertEqual(self.custody(other.id)[-1][2], self.UNLINK.format(self.ip(1)))
+        self.assertEqual(self.snapshot(first), before)
 
     def test_unlink_after_the_device_was_scanned_deep_follows_the_deep_rule(self):
         """Gắn tay lúc thiết bị còn nông (tài sản nhận MAC), sau đó quét sâu được: dữ liệu trên tài

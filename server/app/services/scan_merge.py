@@ -43,7 +43,7 @@ Ba chốt chống ghi dữ liệu của máy này lên tài sản của máy kh�
 """
 from datetime import datetime
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -202,9 +202,17 @@ def gives_mac(db: Session, device: ScanDevice, asset: Asset) -> bool:
     chỉ MAC của thiết bị không. Có, khi thiết bị chưa có dữ liệu quét sâu nhưng đã biết MAC, tài sản
     không gắn agent nào và chưa có MAC. Nhờ vậy agent cài sau trên chính máy đó tự gắn theo MAC vào
     đúng tài sản này thay vì thành một máy chờ xác nhận. Tài sản đã có MAC khác thì giữ nguyên;
-    thiết bị đã quét sâu thì `inventory.apply_scan` ghi MAC cùng mọi dữ liệu khác."""
-    return (not has_deep_data(device) and bool(device.mac_address) and not asset.mac_address
-            and not has_agent(db, asset.id))
+    thiết bị đã quét sâu thì `inventory.apply_scan` ghi MAC cùng mọi dữ liệu khác.
+
+    Không, khi một tài sản KHÁC đang mang đúng MAC đó (người dùng chốt 31/12/2026): hai tài sản
+    cùng MAC thì không máy nào tự gắn theo MAC được nữa. Tài sản kia giữ nguyên, lần gắn / tạo
+    này vẫn thành công, chỉ là tài sản vừa gắn không có MAC. So không phân biệt hoa thường ở cả
+    hai vế, như `inventory.find_asset`."""
+    if has_deep_data(device) or not device.mac_address or asset.mac_address or has_agent(db, asset.id):
+        return False
+    # Tài sản đang xét chưa có MAC, nên dòng nào tìm thấy ở đây cũng là một tài sản khác
+    elsewhere = select(Asset.id).where(func.lower(Asset.mac_address) == device.mac_address.lower()).limit(1)
+    return db.scalar(elsewhere) is None
 
 
 def takes_mac_back(db: Session, device: ScanDevice, asset: Asset, matched_by: str) -> bool:
