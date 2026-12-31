@@ -205,6 +205,128 @@ class HistoryTests(SoftwareTestCase):
         self.assertEqual(self.changes(asset["id"]), sorted([
             (three["name"], "1.0", "remove"), (four["name"], "1.0", "install")]))
 
+    def software_of(self, asset_id: int) -> list[str]:
+        inv = self.ok(self.admin.call("GET", f"/api/assets/{asset_id}/inventory"))
+        return sorted(row["name"] for row in inv["software"])
+
+    def test_scan_taking_over_after_the_agent_of_a_shared_asset_is_revoked_is_not_a_change(self):
+        """Tài sản gắn CẢ agent lẫn thiết bị quét; agent bị thu hồi. Lần quét sâu kế tiếp chép danh
+        sách của thiết bị đè lên danh sách agent để lại: chỗ khác nhau là khác nhau giữa hai nguồn,
+        máy không cài hay gỡ gì. Từ lần quét sau đó mới là cài / gỡ."""
+        one, two, three, four = app(), app(), app(), app()
+        machine, asset, sn = self.machine(one, two)           # agent ghi [one, two]
+        host = self.deep_host(1, mac=rand_mac(), serial_number=sn, software=[one, three])
+        self.scan(1)                                          # thiết bị gắn; agent thắng, quét không ghi
+        self.assertIsNotNone(self.link(self.device_at(1)))
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], two["name"]]))
+        self.assertEqual(self.changes(asset["id"]), [])
+
+        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
+        self.scan(1)                                          # máy KHÔNG đổi gì giữa hai lần quét
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], three["name"]]))
+        self.assertEqual(self.changes(asset["id"]), [])
+
+        host.software = [one, three, four]                    # máy thật sự cài thêm một phần mềm
+        self.scan(1)
+        self.assertEqual(self.changes(asset["id"]), [(four["name"], "1.0", "install")])
+
+    def test_first_scan_after_the_agent_left_records_nothing_even_when_the_machine_changed(self):
+        """Hai nguồn thấy hai danh sách khác nhau và máy còn đổi thật giữa lần quét cuối dưới thời
+        agent và lần quét đầu sau khi agent rời đi: không tách được đâu là cài thật, nên lần quét
+        đó không ghi dòng nào. Tài sản vẫn về đúng danh sách mới, lần sau ghi bình thường."""
+        one, two, three, four = app(), app(), app(), app()
+        machine, asset, sn = self.machine(one, two)
+        host = self.deep_host(1, mac=rand_mac(), serial_number=sn, software=[one, three])
+        self.scan(1)
+        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
+        self.ok(self.admin.call("DELETE", f"/api/agents/{machine.id}"), 204)  # xóa agent đã thu hồi
+
+        host.software = [one, three, four]
+        self.scan(1)
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], three["name"], four["name"]]))
+        self.assertEqual(self.changes(asset["id"]), [])
+
+        host.software = [one, four]
+        self.scan(1)
+        self.assertEqual(self.changes(asset["id"]), [(three["name"], "1.0", "remove")])
+
+    def test_scan_after_the_agent_left_still_records_a_change_both_sources_agree_on(self):
+        """Agent và quét mạng thấy cùng một danh sách; agent bị thu hồi rồi máy cài thêm một phần
+        mềm. Danh sách trên tài sản đúng là danh sách của thiết bị ở lần quét trước, nên đây là
+        một lần cài thật và được ghi."""
+        one, two, three = app(), app(), app()
+        machine, asset, sn = self.machine(one, two)
+        host = self.deep_host(1, mac=rand_mac(), serial_number=sn,
+                              software=[one, dict(two, name=two["name"].upper())])  # chỉ khác hoa thường
+        self.scan(1)
+        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
+        self.scan(1)
+        self.assertEqual(self.changes(asset["id"]), [])
+
+        host.software = [one, dict(two, name=two["name"].upper()), three]
+        self.scan(1)
+        self.assertEqual(self.changes(asset["id"]), [(three["name"], "1.0", "install")])
+
+    def test_first_deep_result_of_a_device_linked_while_shallow_is_not_a_change(self):
+        """Thiết bị được gắn tay lúc mới quét nông, vào một tài sản còn mang phần mềm của agent đã
+        thu hồi. Lần quét sâu đầu tiên là lần kiểm kê đầu của nguồn này, dù thiết bị đã gắn từ
+        trước."""
+        one, two, three, four = app(), app(), app(), app()
+        machine, asset, sn = self.machine(one, two)
+        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
+        mac = rand_mac()
+        self.shallow_host(1, mac=mac)
+        self.scan(1)
+        device = self.device_at(1)
+        self.ok(self.link(device.id, asset["asset_tag"]))
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], two["name"]]))
+
+        host = self.deep_host(1, mac=mac, serial_number=sn, software=[one, three])
+        self.scan(1)
+        self.assertEqual(self.device_at(1).id, device.id)
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], three["name"]]))
+        self.assertEqual(self.changes(asset["id"]), [])
+
+        host.software = [one, three, four]
+        self.scan(1)
+        self.assertEqual(self.changes(asset["id"]), [(four["name"], "1.0", "install")])
+
+    def test_software_not_collected_right_after_the_agent_left_delays_the_first_inventory(self):
+        """Lần quét đầu sau khi agent rời đi không thu được phần mềm: tài sản giữ danh sách của
+        agent, và lần thu được kế tiếp vẫn là lần chép đầu tiên của nguồn quét, không ghi gì."""
+        one, two, three = app(), app(), app()
+        machine, asset, sn = self.machine(one, two)
+        host = self.deep_host(1, mac=rand_mac(), serial_number=sn, software=[one, three])
+        self.scan(1)
+        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
+        host.software = None
+        self.scan(1)
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], two["name"]]))
+        host.software = [one, three]
+        self.scan(1)
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], three["name"]]))
+        self.assertEqual(self.changes(asset["id"]), [])
+
+    def test_another_agent_taking_over_after_a_revoke_is_not_a_change(self):
+        """Chiều ngược lại: agent cũ bị thu hồi, một agent khác (máy cài lại) tự gắn vào tài sản
+        còn mang phần mềm của agent cũ. Báo cáo gắn nó vào không phải là cài / gỡ; báo cáo sau
+        đó thì có."""
+        one, two, three, four = app(), app(), app(), app()
+        machine, asset, sn = self.machine(one, two)
+        self.report(machine, sn, one, two, three)
+        history = [(three["name"], "1.0", "install")]
+        self.assertEqual(self.changes(asset["id"]), history)
+        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
+
+        other = AgentMachine(self.server, self.code, hostname="may-" + rand())
+        self.report(other, sn, one, four)
+        self.assertEqual(self.ok(self.admin.call("GET", f"/api/agents/{other.id}"))["asset"]["id"], asset["id"])
+        self.assertEqual(self.software_of(asset["id"]), sorted([one["name"], four["name"]]))
+        self.assertEqual(self.changes(asset["id"]), history)
+
+        self.report(other, sn, one)
+        self.assertEqual(self.changes(asset["id"]), sorted(history + [(four["name"], "1.0", "remove")]))
+
     def test_filters_and_permissions(self):
         keep, gone, new = app(), app(), app()
         machine, asset, sn = self.machine(keep, gone)

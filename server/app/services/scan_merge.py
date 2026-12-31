@@ -327,15 +327,23 @@ def _serial_changed(link: ScanDeviceLink, asset: Asset, serial: str) -> str:
     return inventory.serial_conflict(label, asset, serial)
 
 
-def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime) -> None:
+def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime,
+          software_before: list[tuple[str, str]] | None) -> None:
     """So khớp và ghi vào tài sản cho một kết quả vừa lưu (gọi ngay sau scan_results.store, khi
     dòng scan_device đã được khóa). Tự gắn không ghi custody_log: không có người thao tác, cách
-    khớp nằm ở scan_device_link.matched_by."""
+    khớp nằm ở scan_device_link.matched_by.
+
+    `software_before` là danh sách phần mềm của THIẾT BỊ trước lần lưu vừa rồi, do
+    `scan_results.store` trả về (None khi lần này không ghi phần mềm). Lịch sử cài / gỡ chỉ được
+    ghi khi danh sách đang nằm trên tài sản đúng là danh sách đó, tức do chính thiết bị này ghi ở
+    lần quét trước. Tài sản đang mang danh sách của một nguồn khác (agent vừa bị thu hồi để lại,
+    trong khi thiết bị đã gắn từ trước) thì chỗ khác nhau là khác nhau giữa hai nguồn, không phải
+    cài hay gỡ: lần quét này chỉ đưa tài sản về danh sách của thiết bị, từ lần sau mới ghi."""
     deep_now = result.outcome == RESULT_DEEP and isinstance(result.report, dict)
     had_mac = clean_mac(result.mac_address) is not None
 
     link = link_of(db, device.id)
-    was_linked = link is not None  # đã gắn từ trước lần quét này: thay đổi phần mềm là cài / gỡ thật
+    was_linked = link is not None  # đã gắn từ trước lần quét này (một điều kiện để ghi lịch sử cài / gỡ)
     if link is None:
         if is_held(db, device.id):  # một người đã bỏ gắn: chờ người quyết, giữ nguyên câu lý do
             return
@@ -370,4 +378,5 @@ def merge(db: Session, device: ScanDevice, result: HostResult, *, now: datetime)
         inventory.touch(asset, now)
         return
     software = report.pop("software", None)
-    inventory.apply_scan(db, asset, report, software=software, seen=now, track=was_linked)
+    inventory.apply_scan(db, asset, report, software=software, seen=now,
+                         track=was_linked and software_before is not None, same_source=software_before)

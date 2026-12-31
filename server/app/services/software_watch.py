@@ -12,6 +12,12 @@ Vì sao có ba điều kiện của lịch sử:
   không phải là cài hay gỡ: không ghi, nếu không mỗi máy mới sinh hàng nghìn dòng "cài".
 - Agent không thu được phần mềm thì gửi danh sách rỗng. Coi đó là "gỡ sạch" sẽ ghi hàng nghìn
   dòng "gỡ" sai, nên danh sách rỗng ở một trong hai phía thì không ghi gì.
+- "Cùng nguồn" xét theo dữ liệu, không chỉ theo việc nguồn đã gắn từ trước: một tài sản có thể
+  gắn cả agent lẫn thiết bị quét, agent ghi còn quét mạng thì không. Agent rời đi (bị thu hồi),
+  lần quét sâu kế tiếp chép danh sách của thiết bị đè lên danh sách agent để lại; chỗ khác nhau
+  đó là khác nhau giữa hai nguồn. Vì vậy quét mạng chỉ truyền `track=True` khi danh sách đang
+  nằm trên tài sản đúng là danh sách của chính thiết bị ở lần quét trước (cổng `same_source`
+  trong `inventory._sync_software`).
 
 Tên phần mềm so không phân biệt hoa thường (casefold ở Python, lower() ở SQL) và phân loại áp
 cho mọi phiên bản. Tên là tên máy báo về: chưa có danh mục chuẩn hóa (NV-3.1.1).

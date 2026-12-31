@@ -460,11 +460,12 @@ class Runner:
                 stage = "store"
                 try:
                     moment = now()
-                    row = scan_results.store(db, run_id, result, key_was_passed=bool(known.get(result.ip)),
-                                             now=moment)
+                    row, software_before = scan_results.store(
+                        db, run_id, result, key_was_passed=bool(known.get(result.ip)), now=moment)
                     if merge_tries > 0:
                         stage = "merge"
-                        scan_merge.merge(db, db.get(ScanDevice, row.device_id), result, now=moment)
+                        scan_merge.merge(db, db.get(ScanDevice, row.device_id), result, now=moment,
+                                         software_before=software_before)
                         db.flush()
                         stage = "store"
                     # Cùng quy ước với ScanSummary.used_credentials: bộ hỏng ngay tại máy chủ

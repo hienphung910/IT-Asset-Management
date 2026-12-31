@@ -258,9 +258,10 @@ def _sync_nics(device: ScanDevice, nics: list[dict]) -> None:
         device.nics.remove(row)
 
 
-def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> None:
+def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> list[tuple[str, str]]:
     """Phần mềm theo lần quét sâu gần nhất: xóa dòng không còn, thêm dòng mới, dòng không đổi thì
-    không đụng tới. Bảng không có unique nên tự bảo đảm không lặp (tên, phiên bản)."""
+    không đụng tới. Bảng không có unique nên tự bảo đảm không lặp (tên, phiên bản). Trả về danh
+    sách (tên, phiên bản) ĐANG LƯU trước lần ghi này."""
     wanted: dict[tuple[str, str], None] = {}
     for item in software:
         if not isinstance(item, dict):
@@ -270,10 +271,12 @@ def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> Non
             wanted[(name, _fit(ScanDeviceSoftware, "version", item.get("version")) or "")] = None
     kept: set[tuple[str, str]] = set()
     stale: list[int] = []
+    before: list[tuple[str, str]] = []
     rows = db.execute(select(ScanDeviceSoftware.id, ScanDeviceSoftware.name, ScanDeviceSoftware.version)
                       .where(ScanDeviceSoftware.device_id == device.id))
     for row_id, name, version in rows:
         key = (name, version)
+        before.append(key)
         if key in wanted and key not in kept:
             kept.add(key)
         else:
@@ -282,19 +285,24 @@ def _sync_software(db: Session, device: ScanDevice, software: list[dict]) -> Non
         db.execute(delete(ScanDeviceSoftware).where(ScanDeviceSoftware.id.in_(stale[start:start + DELETE_CHUNK])))
     db.add_all(ScanDeviceSoftware(device_id=device.id, name=name, version=version)
                for name, version in wanted if (name, version) not in kept)
+    return before
 
 
-def store_deep(db: Session, device: ScanDevice, report: dict, software: list[dict] | None) -> None:
+def store_deep(db: Session, device: ScanDevice, report: dict,
+               software: list[dict] | None) -> list[tuple[str, str]] | None:
     """Ghi dữ liệu của một lần quét sâu vào bảy bảng scan_device_*. `software is None` nghĩa là
     lần này KHÔNG THU ĐƯỢC danh sách phần mềm: giữ nguyên phần mềm đã lưu. Danh sách rỗng mới
-    nghĩa là máy không có phần mềm nào."""
+    nghĩa là máy không có phần mềm nào.
+
+    Trả về danh sách phần mềm của thiết bị TRƯỚC lần ghi này (None khi lần này không ghi phần
+    mềm): `scan_merge.merge` cần nó để biết phần chênh trên tài sản là cài / gỡ thật hay chỉ là
+    chỗ khác nhau giữa hai nguồn."""
     _set_row(device, "identity", ScanDeviceIdentity, IDENTITY_FIELDS, report)
     _set_row(device, "os", ScanDeviceOs, OS_FIELDS, report)
     _set_row(device, "compute", ScanDeviceCompute, COMPUTE_FIELDS, report)
     _sync_disks(device, report.get("disks") or [])
     _sync_nics(device, report.get("nics") or [])
-    if software is not None:
-        _sync_software(db, device, software)
+    return _sync_software(db, device, software) if software is not None else None
 
 
 def deep_report(db: Session, device: ScanDevice, *, software: bool = True) -> dict | None:
@@ -375,9 +383,12 @@ def _also_at(text: str | None, ip: str) -> str | None:
 
 # ----- Lưu một kết quả -----
 
-def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool, now: datetime) -> ScanResult:
+def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
+          now: datetime) -> tuple[ScanResult, list[tuple[str, str]] | None]:
     """Lưu kết quả của một máy đang sống: nhận ra hoặc tạo thiết bị, ghi dữ liệu quét sâu (nếu
-    có), ghi khóa máy chủ SSH vừa thấy, rồi ghi dòng scan_result (kèm câu lý do).
+    có), ghi khóa máy chủ SSH vừa thấy, rồi ghi dòng scan_result (kèm câu lý do). Trả về dòng
+    scan_result và danh sách phần mềm của thiết bị trước lần ghi này (xem `store_deep`; None khi
+    lần này không ghi phần mềm), để chuyển cho `scan_merge.merge`.
 
     `key_was_passed`: phiên này có truyền khóa đã duyệt nào cho IP của kết quả không; quyết định
     câu "chưa duyệt khóa" hay "khóa đã đổi".
@@ -412,8 +423,7 @@ def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
         if device_type != "unknown" and device.device_type == "unknown":
             device.device_type = device_type
 
-    if deep:
-        store_deep(db, device, result.report, result.software)
+    software_before = store_deep(db, device, result.report, result.software) if deep else None
 
     fingerprint = _fingerprint(result.ssh_host_key)
     message = _message(result, device, fingerprint, key_was_passed)
@@ -440,4 +450,4 @@ def store(db: Session, run_id: int, result: HostResult, *, key_was_passed: bool,
     elif row.note is not None:
         row.note.message = _also_at(row.note.message, result.ip)
     db.flush()
-    return row
+    return row, software_before

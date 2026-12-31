@@ -63,8 +63,8 @@ class ContentionTestCase(ApiTestCase):
         entered, release = threading.Event(), threading.Event()
         real = scan_merge.merge
 
-        def merge(db, device, result, *, now):
-            real(db, device, result, now=now)
+        def merge(db, device, result, **kwargs):
+            real(db, device, result, **kwargs)
             db.flush()
             if not entered.is_set():
                 entered.set()

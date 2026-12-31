@@ -171,14 +171,20 @@ def unique_software(software: list[dict]) -> list[dict]:
 
 
 def _sync_software(db: Session, asset: Asset, software: list[dict], *, at: datetime | None = None,
-                   track: bool = False) -> None:
+                   track: bool = False, same_source: list[tuple[str, str]] | None = None) -> None:
     """Đưa bảng asset_software về đúng danh sách vừa báo: chỉ thêm dòng mới và xóa dòng không
     còn, để một báo cáo không đổi gì thì không ghi gì.
 
     Phần chênh lệch được chuyển cho software_watch.on_sync (lịch sử cài / gỡ, thông báo phần mềm
     bị cấm). `track=True` chỉ khi đây là một lần kiểm kê LẶP LẠI của nguồn đang gắn với tài sản:
     lần gắn đầu tiên, gắn bằng tay và bỏ gắn không phải là cài hay gỡ phần mềm. `at` để trống
-    (lúc xóa dữ liệu kỹ thuật) thì không chuyển gì."""
+    (lúc xóa dữ liệu kỹ thuật) thì không chuyển gì.
+
+    `same_source` (quét mạng truyền) là danh sách (tên, phiên bản) của chính nguồn này ở lần kiểm
+    kê trước. Lịch sử chỉ được ghi khi danh sách đang nằm trên tài sản đúng là danh sách đó; khác
+    đi nghĩa là tài sản đang mang dữ liệu của một nguồn khác (agent đã rời tài sản để lại) và
+    phần chênh là khác nhau giữa hai nguồn. Agent không cần truyền: tài sản đang gắn agent thì
+    chỉ agent đó ghi asset_software, nên danh sách trên tài sản luôn là báo cáo trước của nó."""
     def key(name: str, version: str) -> tuple[str, str]:
         return name.casefold(), version.casefold()
 
@@ -202,6 +208,8 @@ def _sync_software(db: Session, asset: Asset, software: list[dict], *, at: datet
             db.delete(row)
     added = [item for k, item in wanted.items() if k not in have]
     db.add_all(AssetSoftware(asset_id=asset.id, name=name, version=version) for name, version in added)
+    if track and same_source is not None and known != {key(name, version) for name, version in same_source}:
+        track = False
     if at is not None:
         software_watch.on_sync(db, asset, before=before, added=added, removed=removed, at=at, track=track)
 
@@ -258,7 +266,8 @@ def _has_value(value) -> bool:
 
 
 def apply_scan(db: Session, asset: Asset, report: dict, *, software: list[dict] | None,
-               seen: datetime, track: bool = False) -> None:
+               seen: datetime, track: bool = False,
+               same_source: list[tuple[str, str]] | None = None) -> None:
     """Chép kết quả một lần quét sâu qua mạng vào phần dữ liệu kỹ thuật của tài sản. Chỉ gọi cho
     tài sản KHÔNG gắn agent nào (agent thắng quét mạng).
 
@@ -266,7 +275,8 @@ def apply_scan(db: Session, asset: Asset, report: dict, *, software: list[dict] 
     nào báo cáo không có hoặc trống thì cột của tài sản GIỮ NGUYÊN chứ không về trống. Với
     asset.hardware cũng vậy, xét từng khóa. `software is None` (lần này không thu được) thì giữ
     nguyên asset_software; danh sách rỗng mới là máy không có phần mềm nào. `track=True` khi
-    thiết bị quét đã gắn với tài sản này từ trước lần quét đang xử lý (xem _sync_software)."""
+    thiết bị quét đã gắn với tài sản này từ trước lần quét đang xử lý, kèm `same_source` là danh
+    sách phần mềm của thiết bị trước lần quét này (xem _sync_software)."""
     for column in _COLUMNS:
         value = report.get(column)
         if _has_value(value) and getattr(asset, column) != value:
@@ -279,7 +289,7 @@ def apply_scan(db: Session, asset: Asset, report: dict, *, software: list[dict] 
         asset.hardware = hardware
     touch(asset, seen)
     if software is not None:
-        _sync_software(db, asset, software, at=seen, track=track)
+        _sync_software(db, asset, software, at=seen, track=track, same_source=same_source)
 
 
 def clear_technical(db: Session, asset: Asset) -> None:

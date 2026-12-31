@@ -683,13 +683,13 @@ class IsolationTests(MergeTestCase):
         self.deep_host(1, mac=rand_mac(), serial_number=sn)
         real, calls = scan_merge.merge, []
 
-        def flaky(db, device, result, *, now):
+        def flaky(db, device, result, **kwargs):
             calls.append(1)
             if len(calls) == 1:
-                real(db, device, result, now=now)  # đã ghi dở vào tài sản rồi mới gặp deadlock
+                real(db, device, result, **kwargs)  # đã ghi dở vào tài sản rồi mới gặp deadlock
                 db.flush()
                 raise OperationalError("UPDATE asset", {}, Exception("Deadlock found when trying to get lock"))
-            return real(db, device, result, now=now)
+            return real(db, device, result, **kwargs)
 
         with mock.patch.object(scan_merge, "merge", side_effect=flaky):
             run_id = self.scan(1)
