@@ -48,6 +48,11 @@ class ScanTargetAuditLogTests(unittest.TestCase):
         try:
             cls.server = Server(cls.db_url, SECRET_KEY)
             cls.admin = Client(cls.server).login("admin", ADMIN_PASSWORD)
+            # Trang đầu của bảng trước khi test nào tạo gì, cho test_log_starts_empty
+            cls.at_start = cls.admin.call("GET", LOG_URL)
+            with cls.engine.connect() as conn:
+                cls.rows_at_start = conn.execute(text(
+                    "SELECT COUNT(*) FROM audit_log WHERE object_type IN ('scan_target', 'scan_exclusion')")).scalar()
             cls.users = register_users(cls.server, cls.admin, ROLES)
             cls.infra_id, cls.infra = cls.users["infra"]
             cls.auditor = cls.users["auditor"][1]
@@ -144,6 +149,15 @@ class ScanTargetAuditLogTests(unittest.TestCase):
                 conn.execute(text("INSERT INTO audit_log_change (audit_log_id, field, old_value, new_value) "
                                   "VALUES (:l, :f, :o, :n)"), {"l": log_id, "f": field, "o": old, "n": new})
         return log_id
+
+    # ---------- chưa có dòng nào ----------
+
+    def test_log_starts_empty(self):
+        if self.rows_at_start:
+            self.skipTest("Database này đã có nhật ký mục tiêu quét từ trước (chạy lại trên MySQL).")
+        self.assertEqual(self.at_start, (200, {"items": [], "total": 0}))
+        # Câu giao diện hiện khi bảng trống
+        self.assertIn('empty: "Chưa có thay đổi nào."', APP_JS.read_text(encoding="utf-8"))
 
     # ---------- bảy dòng của một vòng đời, mới nhất trước ----------
 
