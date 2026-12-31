@@ -136,19 +136,26 @@ class ScanTargetAuditLogTests(unittest.TestCase):
 
     def insert_log(self, object_type: str, object_id: int, action: str, changes=(), actor_id=None) -> int:
         """Thêm thẳng một dòng nhật ký vào database (cho loại đối tượng test không tạo được qua API,
-        hoặc dòng của hệ thống)."""
+        hoặc dòng của hệ thống). Dòng giả này bị xóa khi test kết thúc, kể cả khi test thất bại: để
+        lại thì trên một database dùng chung, một agent hay mã kết nạp thật về sau nhận đúng id đó sẽ
+        mang theo một dòng nhật ký không phải của nó."""
         with self.engine.begin() as conn:
-            conn.execute(text(
+            log_id = conn.execute(text(
                 "INSERT INTO audit_log (created_at, actor_id, actor_ip, object_type, object_id, action) "
                 "VALUES (:at, :actor, NULL, :t, :i, :a)"),
                 {"at": datetime.now().strftime("%Y-%m-%d %H:%M:%S.000000"), "actor": actor_id,
-                 "t": object_type, "i": object_id, "a": action})
-            log_id = conn.execute(text("SELECT MAX(id) FROM audit_log WHERE object_type = :t AND object_id = :i"),
-                                  {"t": object_type, "i": object_id}).scalar()
+                 "t": object_type, "i": object_id, "a": action}).lastrowid
             for field, old, new in changes:
                 conn.execute(text("INSERT INTO audit_log_change (audit_log_id, field, old_value, new_value) "
                                   "VALUES (:l, :f, :o, :n)"), {"l": log_id, "f": field, "o": old, "n": new})
+        self.addCleanup(self.remove_inserted_log, log_id)
         return log_id
+
+    def remove_inserted_log(self, log_id: int) -> None:
+        """Xóa một dòng do insert_log ghi, cùng các dòng thay đổi của nó (theo đúng id của dòng)."""
+        with self.engine.begin() as conn:
+            conn.execute(text("DELETE FROM audit_log_change WHERE audit_log_id = :l"), {"l": log_id})
+            conn.execute(text("DELETE FROM audit_log WHERE id = :l"), {"l": log_id})
 
     # ---------- chưa có dòng nào ----------
 
