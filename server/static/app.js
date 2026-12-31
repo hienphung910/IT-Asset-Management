@@ -1298,6 +1298,63 @@ function agentDetail(d) {
     </div>`;
 }
 
+// Bảng "Nhật ký" cuối trang Agent (NV-1.2.1): ai thu hồi agent, ai thu hồi mã kết nạp. Chỉ người có
+// agent.manage gọi được API này. Loại đối tượng: cùng mã với AUDIT_AGENT / AUDIT_ENROLLMENT_CODE
+// trong app/models.py.
+const AGENT_LOG_OBJECTS = { agent: "agent", enrollment_code: "mã kết nạp" };
+const AGENT_LOG_SIZE = 20;
+let agentLogOffset = 0;  // trang đang xem của bảng nhật ký
+
+// Ô "Đối tượng": tên do chính dòng nhật ký mang theo (tên máy là chuỗi do máy tự báo), nên agent
+// hay mã đã bị xóa vẫn hiện tên, kèm "(đã xóa)"
+function agentLogObject(l) {
+  const name = l.object_name
+    || (l.object_type === "agent" ? `agent số ${l.object_id}` : `Mã số ${l.object_id}`);
+  return `<span${l.object_type === "agent" ? ` class="mono"` : ""}>${esc(name)}</span>${
+    l.object_deleted ? ` <span class="muted">(đã xóa)</span>` : ""}`;
+}
+
+// Ô "Chi tiết": tài sản mà agent đang gắn lúc bị thu hồi
+function agentLogDetail(l) {
+  if (l.object_type !== "agent" || l.action !== "revoke") return "";
+  const tag = l.changes.find(c => c.field === "asset")?.old_value;
+  return tag ? `Lúc thu hồi đang gắn với tài sản <span class="mono">${esc(tag)}</span>`
+    : `<span class="muted">Lúc thu hồi chưa gắn với tài sản nào</span>`;
+}
+
+async function refreshAgentLog() {
+  const page = await api(`/agents/audit-log?limit=${AGENT_LOG_SIZE}&offset=${agentLogOffset}`);
+  const rows = document.getElementById("agent-log");
+  if (!rows) return;  // đã sang trang khác trong lúc chờ
+  if (!page.items.length && agentLogOffset > 0) {  // trang đang xem không còn dòng nào
+    agentLogOffset = 0;
+    return refreshAgentLog();
+  }
+  rows.innerHTML = page.items.map(l => `
+    <tr>
+      <td class="mono muted">${esc(fmtDate(l.created_at))}</td>
+      <td>${l.actor ? `${esc(l.actor.full_name)}<div class="cell-sub mono">${esc(l.actor.username)}</div>` : `<span class="muted">Hệ thống</span>`}</td>
+      <td>${esc([AUDIT_ACTIONS[l.action] || l.action, AGENT_LOG_OBJECTS[l.object_type] || l.object_type].join(" "))}</td>
+      <td class="wrap agent-log-object">${agentLogObject(l)}</td>
+      <td class="wrap agent-log-detail">${agentLogDetail(l)}</td>
+      <td class="mono muted">${l.actor_ip ? esc(l.actor_ip) : "Không rõ"}</td>
+    </tr>`).join("") || emptyRow(6, "Chưa có dòng nhật ký nào. Mỗi lần thu hồi một agent hoặc một mã kết nạp sẽ để lại một dòng ở đây.");
+
+  const foot = document.getElementById("agent-log-foot");
+  const from = page.total ? agentLogOffset + 1 : 0;
+  const pages = Math.max(1, Math.ceil(page.total / AGENT_LOG_SIZE));
+  const current = Math.floor(agentLogOffset / AGENT_LOG_SIZE) + 1;
+  foot.innerHTML = `
+    <span>Hiển thị ${from}-${agentLogOffset + page.items.length} trong ${page.total}</span>
+    <div class="pager">
+      <button class="btn btn-sm" id="agent-log-prev" ${current <= 1 ? "disabled" : ""}>Trang trước</button>
+      <span>Trang ${current}/${pages}</span>
+      <button class="btn btn-sm" id="agent-log-next" ${current >= pages ? "disabled" : ""}>Trang sau</button>
+    </div>`;
+  foot.querySelector("#agent-log-prev").onclick = () => { agentLogOffset -= AGENT_LOG_SIZE; refreshAgentLog().catch(showError); };
+  foot.querySelector("#agent-log-next").onclick = () => { agentLogOffset += AGENT_LOG_SIZE; refreshAgentLog().catch(showError); };
+}
+
 // shownCode: mã kết nạp cần hiện kèm các lệnh cài đã điền sẵn mã (mã vừa tạo, hoặc mã bấm
 // "Lệnh cài" ở bảng Mã kết nạp). Không có thì các lệnh nằm trong mục thu gọn, chừa chỗ điền mã.
 async function viewAgents(shownCode = null) {
@@ -1463,6 +1520,16 @@ sudo python3 itam_agent.py run</pre>`;
             </tr>`).join("")}
         </tbody>
       </table></div>
+    </section>` : ""}
+
+    ${canManage ? `
+    <section class="panel table-panel">
+      <div class="toolbar"><h2>Nhật ký</h2></div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Thời điểm</th><th>Người thao tác</th><th>Hành động</th><th>Đối tượng</th><th>Chi tiết</th><th>Từ địa chỉ</th></tr></thead>
+        <tbody id="agent-log"></tbody>
+      </table></div>
+      <div class="table-foot" id="agent-log-foot"></div>
     </section>` : ""}`;
 
   const reload = () => viewAgents().catch(showError);
@@ -1556,6 +1623,7 @@ sudo python3 itam_agent.py run</pre>`;
       } else if (act === "revoke") {
         if (!confirm(`Thu hồi agent trên máy ${name}? Từ giờ báo cáo của nó bị từ chối; muốn dùng lại phải kết nạp lại bằng một mã kết nạp.`)) return;
         await api(`/agents/${id}/revoke`, { method: "POST" });
+        agentLogOffset = 0;  // dòng nhật ký vừa ghi nằm ở trang đầu
         toast(`Đã thu hồi agent trên máy ${name}`);
       } else if (act === "delete") {
         await api(`/agents/${id}`, { method: "DELETE" });
@@ -1564,6 +1632,7 @@ sudo python3 itam_agent.py run</pre>`;
         const c = codes.find(x => x.id === id);
         if (!confirm(`Thu hồi mã kết nạp "${c.name}"? Không kết nạp thêm được máy nào bằng mã này. ${c.agent_count} agent đã kết nạp vẫn hoạt động bình thường.`)) return;
         await api(`/enrollment-codes/${id}/revoke`, { method: "POST" });
+        agentLogOffset = 0;
         toast(`Đã thu hồi mã kết nạp "${c.name}"`);
       } else if (act === "delete-code") {
         const c = codes.find(x => x.id === id);
@@ -1576,6 +1645,9 @@ sudo python3 itam_agent.py run</pre>`;
     }
     reload();
   }));
+
+  // Tải sau cùng, khi mọi nút của trang đã gắn sự kiện: nhật ký lỗi thì phần còn lại vẫn dùng được
+  if (canManage) await refreshAgentLog();
 }
 
 // Hộp chọn tài sản để gắn một máy chờ xác nhận (nút "Gắn vào tài sản có sẵn"), dùng chung cho
@@ -1745,7 +1817,7 @@ const SNMP_AUTH = { SHA: "SHA", SHA256: "SHA-256", MD5: "MD5" };
 const SNMP_PRIV = { AES: "AES", DES: "DES" };
 const SNMP_V3_MIN_PASSWORD = 8;  // cùng quy tắc với server (SNMP_V3_MIN_PASSWORD trong app/schemas.py)
 // Nhật ký kiểm toán: hành động (audit_log.action) và tên trường (audit_log_change.field)
-const AUDIT_ACTIONS = { create: "Thêm", view: "Xem", update: "Sửa", delete: "Xóa", test: "Thử kết nối", use: "Dùng khi quét" };
+const AUDIT_ACTIONS = { create: "Thêm", view: "Xem", update: "Sửa", delete: "Xóa", test: "Thử kết nối", use: "Dùng khi quét", revoke: "Thu hồi" };
 const CRED_LOG_FIELDS = {
   name: "Tên", kind: "Loại", username: "Tài khoản", auth_protocol: "Thuật toán xác thực",
   priv_protocol: "Mã hóa", secret: "Giá trị bí mật",

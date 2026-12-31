@@ -295,6 +295,9 @@
   .enroll-code { display: block; min-width: 19ch; font: 500 12.5px/1.5 var(--font-mono); word-break: break-all; user-select: all; }
   .muted + .cell-sub { max-width: 260px; }
   td.code-name { min-width: 120px; }
+  /* Bảng Nhật ký cuối trang Agent: tên máy và câu chi tiết xuống hàng được nhưng không bị bóp quá hẹp */
+  td.agent-log-object { min-width: 140px; max-width: 320px; }
+  td.agent-log-detail { min-width: 180px; max-width: 420px; font-size: 13px; }
   .install summary { cursor: pointer; font-weight: 500; }
   .install[open] summary { margin-bottom: 12px; }
   .panel-gap { display: flex; flex-direction: column; gap: 16px; }

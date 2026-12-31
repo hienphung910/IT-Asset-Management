@@ -5,10 +5,13 @@ Có hai nhóm route, xác thực theo hai cách khác nhau:
   kết nạp bằng mã kết nạp, báo cáo bằng token riêng của agent (header Authorization: Bearer).
 - router (/api/agents, /api/enrollment-codes): do NGƯỜI dùng giao diện gọi, cần đăng nhập
   và đúng quyền như mọi route khác.
+
+Thu hồi agent và thu hồi mã kết nạp ghi một dòng audit_log trong cùng transaction (NV-1.2.1);
+người có agent.manage đọc lại ở GET /api/agents/audit-log.
 """
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -16,13 +19,16 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..database import get_db
-from ..models import AGENT_ACTIVE, AGENT_REVOKED, Agent, Asset, EnrollmentCode, User
+from ..models import (
+    AGENT_ACTIVE, AGENT_REVOKED, AUDIT_AGENT, AUDIT_ENROLLMENT_CODE, AUDIT_REVOKE, Agent, Asset,
+    AuditLog, EnrollmentCode, User,
+)
 from ..permissions import AGENT_LINK, AGENT_MANAGE, ASSET_WRITE, VIEW_ALL
 from ..schemas import (
-    AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn, EnrollmentCodeIn,
-    EnrollmentCodeOut,
+    AgentAuditLogPage, AgentDetailOut, AgentEnrollIn, AgentLinkIn, AgentOut, AgentReportIn, AssetIn,
+    EnrollmentCodeIn, EnrollmentCodeOut,
 )
-from ..services import custody, inventory
+from ..services import audit, custody, inventory
 from ..services.auth import hash_token, require_perm
 from .assets import add_asset
 
@@ -142,6 +148,11 @@ def report(data: AgentReportIn, request: Request, db: Session = Depends(get_db),
 router = APIRouter(prefix="/api", tags=["agents"], dependencies=[Depends(require_perm(VIEW_ALL))])
 CAN_MANAGE = Depends(require_perm(AGENT_MANAGE))
 
+# Nhật ký kiểm toán của trang Agent: trường ghi mã tài sản mà agent đang gắn lúc bị thu hồi
+AUDIT_ASSET_FIELD = "asset"
+# Bảng đang giữ từng loại đối tượng, để biết đối tượng của một dòng nhật ký còn hay đã bị xóa
+AUDITED = {AUDIT_AGENT: Agent, AUDIT_ENROLLMENT_CODE: EnrollmentCode}
+
 
 def _get_agent(db: Session, agent_id: int) -> Agent:
     agent = db.get(Agent, agent_id)
@@ -197,16 +208,25 @@ def create_code(data: EnrollmentCodeIn, db: Session = Depends(get_db),
     return _code_out(code)
 
 
-@router.post("/enrollment-codes/{code_id}/revoke", response_model=EnrollmentCodeOut,
-             dependencies=[CAN_MANAGE])
-def revoke_code(code_id: int, db: Session = Depends(get_db)):
+@router.post("/enrollment-codes/{code_id}/revoke", response_model=EnrollmentCodeOut)
+def revoke_code(code_id: int, request: Request, db: Session = Depends(get_db),
+                actor: User = Depends(require_perm(AGENT_MANAGE))):
     """Thu hồi mã: không kết nạp thêm được bằng mã này. Agent đã kết nạp không bị ảnh hưởng,
-    vì mỗi agent có token riêng."""
+    vì mỗi agent có token riêng. Ghi một dòng nhật ký kiểm toán; mã đã thu hồi từ trước thì
+    không đổi gì và không ghi thêm."""
+    # Khóa riêng dòng enrollment_code (chỉ chọn cột id): hai lần thu hồi cùng lúc chỉ một bên ghi
+    # nhật ký. Không khóa qua db.get, vì quan hệ joined sẽ kéo cả dòng user vào FOR UPDATE.
+    db.execute(select(EnrollmentCode.id).where(EnrollmentCode.id == code_id).with_for_update())
     code = db.get(EnrollmentCode, code_id)
     if code is None:
         raise HTTPException(404, "Không tìm thấy mã kết nạp này.")
     if code.revoked_at is None:
         code.revoked_at = inventory.now()
+        # Chỉ ghi tên gợi nhớ: nguyên văn mã (và mấy ký tự đầu của nó) không bao giờ vào nhật ký.
+        # Tên không đổi; ghi để dòng nhật ký còn gọi được tên sau khi mã bị xóa.
+        audit.add_log(db, actor=actor, ip=audit.client_ip(request), object_type=AUDIT_ENROLLMENT_CODE,
+                      object_id=code.id, action=AUDIT_REVOKE,
+                      changes=[(audit.NAME_FIELD, code.name, code.name)])
         db.commit()
     count = db.scalar(select(func.count()).select_from(Agent).where(Agent.enrollment_code_id == code.id))
     return _code_out(code, count)
@@ -238,6 +258,36 @@ def delete_code(code_id: int, db: Session = Depends(get_db)):
 @router.get("/agents", response_model=list[AgentOut])
 def list_agents(db: Session = Depends(get_db)):
     return db.scalars(select(Agent).order_by(Agent.id.desc())).all()
+
+
+# Khai báo trước "/agents/{agent_id}" để đường dẫn này không bị hiểu là một id
+@router.get("/agents/audit-log", response_model=AgentAuditLogPage, dependencies=[CAN_MANAGE])
+def agent_audit_log(limit: int = Query(20, ge=1, le=200), offset: int = Query(0, ge=0),
+                    db: Session = Depends(get_db)):
+    """Nhật ký thu hồi agent và thu hồi mã kết nạp, mới nhất trước. Tên của đối tượng lấy từ chính
+    dòng nhật ký (trường name), nên agent hay mã đã bị xóa vẫn hiện tên."""
+    mine = AuditLog.object_type.in_(AUDITED)
+    total = db.scalar(select(func.count()).select_from(AuditLog).where(mine))
+    logs = db.scalars(select(AuditLog).where(mine).order_by(AuditLog.id.desc())
+                      .limit(limit).offset(offset)).all()
+    existing = {}
+    for object_type, model in AUDITED.items():
+        ids = {log.object_id for log in logs if log.object_type == object_type}
+        existing[object_type] = set(db.scalars(select(model.id).where(model.id.in_(ids)))) if ids else set()
+
+    def name_of(log: AuditLog) -> str | None:
+        for change in log.changes:
+            if change.field == audit.NAME_FIELD:
+                return change.new_value or change.old_value
+        return None
+
+    items = [{
+        "id": log.id, "created_at": log.created_at, "actor": log.actor, "actor_ip": log.actor_ip,
+        "action": log.action, "object_type": log.object_type, "object_id": log.object_id,
+        "object_name": name_of(log), "object_deleted": log.object_id not in existing[log.object_type],
+        "changes": log.changes,
+    } for log in logs]
+    return {"items": items, "total": total}
 
 
 @router.get("/agents/{agent_id}", response_model=AgentDetailOut)
@@ -330,15 +380,31 @@ def create_asset_from_agent(agent_id: int, db: Session = Depends(get_db),
     return agent
 
 
-@router.post("/agents/{agent_id}/revoke", response_model=AgentOut, dependencies=[CAN_MANAGE])
-def revoke_agent(agent_id: int, db: Session = Depends(get_db)):
+@router.post("/agents/{agent_id}/revoke", response_model=AgentOut)
+def revoke_agent(agent_id: int, request: Request, db: Session = Depends(get_db),
+                 actor: User = Depends(require_perm(AGENT_MANAGE))):
     """Thu hồi agent: từ lần gọi kế tiếp, báo cáo của nó bị từ chối. Tài sản đang gắn được nhả
-    ra (để gắn agent khác) nhưng giữ lại dữ liệu kỹ thuật của lần báo cáo cuối."""
+    ra (để gắn agent khác) nhưng giữ lại dữ liệu kỹ thuật của lần báo cáo cuối. Ghi một dòng nhật
+    ký kiểm toán (không ghi custody_log); agent đã thu hồi từ trước thì không đổi gì và không
+    ghi thêm."""
+    # Khóa riêng dòng agent (chỉ chọn cột id) để hai lần thu hồi cùng lúc chỉ một bên ghi nhật ký.
+    # Không khóa qua db.get(..., with_for_update=True): quan hệ joined sẽ kéo cả dòng asset vào
+    # FOR UPDATE, tức khóa agent trước rồi asset, ngược thứ tự của đường báo cáo và đường gắn.
+    db.execute(select(Agent.id).where(Agent.id == agent_id).with_for_update())
     agent = _get_agent(db, agent_id)
-    agent.status = AGENT_REVOKED
-    agent.asset = None
-    agent.pending_reason = None
-    db.commit()
+    if agent.status != AGENT_REVOKED:
+        # Tên máy và mã tài sản đang gắn nằm ngay trong dòng nhật ký: agent đã thu hồi xóa được
+        # khỏi danh sách, lúc đó nhật ký là chỗ duy nhất còn nói đó là máy nào. Tên không đổi.
+        name = _machine_name(agent)
+        changes = [(audit.NAME_FIELD, name, name)]
+        if agent.asset is not None:
+            changes.append((AUDIT_ASSET_FIELD, agent.asset.asset_tag, None))
+        agent.status = AGENT_REVOKED
+        agent.asset = None
+        agent.pending_reason = None
+        audit.add_log(db, actor=actor, ip=audit.client_ip(request), object_type=AUDIT_AGENT,
+                      object_id=agent.id, action=AUDIT_REVOKE, changes=changes)
+        db.commit()
     return agent
 
 

@@ -247,6 +247,7 @@ class EnrollmentCode(Base):
     nào. Token của agent thì khác: chỉ lưu mã băm."""
 
     __tablename__ = "enrollment_code"
+    __table_args__ = {"sqlite_autoincrement": True}  # audit_log.object_id trỏ về đây
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(150))  # tên gợi nhớ, ví dụ "Đợt cài phòng Kế toán"
@@ -268,6 +269,7 @@ class Agent(Base):
     gắn với tài sản nào (asset_id trống) là máy đang chờ người xác nhận."""
 
     __tablename__ = "agent"
+    __table_args__ = {"sqlite_autoincrement": True}  # audit_log.object_id trỏ về đây
 
     id: Mapped[int] = mapped_column(primary_key=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 của token agent
@@ -467,12 +469,15 @@ AUDIT_SCAN_TARGET = "scan_target"
 AUDIT_SCAN_EXCLUSION = "scan_exclusion"
 AUDIT_SCAN_DEVICE = "scan_device"  # duyệt khóa máy chủ SSH của một thiết bị quét
 AUDIT_SOFTWARE_POLICY = "software_policy"  # phân loại một tên phần mềm: được phép / bị cấm
+AUDIT_AGENT = "agent"                      # thu hồi một agent
+AUDIT_ENROLLMENT_CODE = "enrollment_code"  # thu hồi một mã kết nạp
 AUDIT_CREATE = "create"
 AUDIT_VIEW = "view"
 AUDIT_UPDATE = "update"
 AUDIT_DELETE = "delete"
 AUDIT_TEST = "test"  # thử kết nối, kèm một dòng scan_credential_test
 AUDIT_USE = "use"    # một phiên quét dùng bộ thông tin xác thực
+AUDIT_REVOKE = "revoke"  # thu hồi agent hoặc mã kết nạp (NV-1.2.1)
 
 # Kết quả của một phiên quét đã kết thúc (scan_run_end.result)
 RUN_DONE = "done"
@@ -573,9 +578,9 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime)  # giờ máy chủ, do services/audit.py đặt
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"))  # trống = hệ thống
     actor_ip: Mapped[str | None] = mapped_column(String(45))
-    object_type: Mapped[str] = mapped_column(String(30))  # scan_credential / scan_target / scan_exclusion
+    object_type: Mapped[str] = mapped_column(String(30))  # một trong các hằng AUDIT_* chỉ loại đối tượng
     object_id: Mapped[int] = mapped_column(Integer)
-    action: Mapped[str] = mapped_column(String(20))       # create / view / update / delete / test / use
+    action: Mapped[str] = mapped_column(String(20))       # create / view / update / delete / test / use / revoke
 
     actor: Mapped[User | None] = relationship(lazy="selectin")
     changes: Mapped[list["AuditLogChange"]] = relationship(
