@@ -254,7 +254,7 @@ class HistoryTests(SoftwareTestCase):
         """Agent và quét mạng thấy cùng một danh sách; agent bị thu hồi rồi máy cài thêm một phần
         mềm. Danh sách trên tài sản đúng là danh sách của thiết bị ở lần quét trước, nên đây là
         một lần cài thật và được ghi."""
-        one, two, three = app(), app(), app()
+        one, two, three = app(), app(name="Editor " + rand()), app()  # tên so hoa thường: chữ ASCII
         machine, asset, sn = self.machine(one, two)
         host = self.deep_host(1, mac=rand_mac(), serial_number=sn,
                               software=[one, dict(two, name=two["name"].upper())])  # chỉ khác hoa thường
