@@ -295,14 +295,29 @@ class AgentAuditTests(unittest.TestCase):
                          (row.id, name, True))
 
     def test_agent_and_code_with_the_same_id_are_told_apart(self):
-        # Agent và mã kết nạp đánh số riêng nên có thể trùng id: "đã xóa" phải xét theo từng loại
-        code = self.new_code("Mã trùng số " + rand())
-        self.ok(self.admin.call("POST", f"/api/enrollment-codes/{code['id']}/revoke"))
-        machine = self.machine(hostname="may-" + rand())
-        self.ok(self.admin.call("POST", f"/api/agents/{machine.id}/revoke"))
-        self.ok(self.admin.call("DELETE", f"/api/agents/{machine.id}"), 204)
-        self.assertTrue(self.api_items("agent", machine.id)[0]["object_deleted"])
-        self.assertFalse(self.api_items("enrollment_code", code["id"])[0]["object_deleted"])
+        # Agent và mã kết nạp đánh số riêng nên trùng id được: "đã xóa" phải xét theo từng loại.
+        # Tạo thêm mã hoặc máy (bên nào đang có id nhỏ hơn) cho tới khi có một cặp cùng id.
+        codes, machines = {}, {}
+        for _ in range(400):
+            if set(codes) & set(machines):
+                break
+            if max(codes, default=0) <= max(machines, default=0):
+                code = self.new_code("Mã trùng số " + rand())
+                codes[code["id"]] = code
+            else:
+                machine = self.machine(hostname="may-" + rand())
+                machines[machine.id] = machine
+        else:
+            self.skipTest("Hai bộ đếm id của database này cách nhau quá xa để tạo một cặp trùng id.")
+        same = (set(codes) & set(machines)).pop()
+        self.ok(self.admin.call("POST", f"/api/enrollment-codes/{same}/revoke"))
+        self.ok(self.admin.call("POST", f"/api/agents/{same}/revoke"))
+        self.ok(self.admin.call("DELETE", f"/api/agents/{same}"), 204)
+        agent_row, code_row = self.api_items("agent", same), self.api_items("enrollment_code", same)
+        self.assertEqual((len(agent_row), len(code_row)), (1, 1))
+        self.assertTrue(agent_row[0]["object_deleted"])    # agent số đó đã bị xóa
+        self.assertFalse(code_row[0]["object_deleted"])    # mã cùng số thì vẫn còn
+        self.assertEqual(code_row[0]["object_name"], codes[same]["name"])
 
     # ---------- API đọc ----------
 
