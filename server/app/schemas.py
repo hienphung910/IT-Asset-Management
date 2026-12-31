@@ -660,6 +660,25 @@ class AuditLogPage(BaseModel):
     total: int
 
 
+class AgentAuditLogOut(OutModel):
+    """Một dòng nhật ký của trang Agent (NV-1.2.1): thu hồi agent hoặc thu hồi mã kết nạp."""
+    id: int
+    created_at: datetime
+    actor: ActorOut | None     # trống = hệ thống
+    actor_ip: str | None
+    action: str
+    object_type: str           # agent / enrollment_code
+    object_id: int
+    object_name: str | None    # tên máy hoặc tên gợi nhớ của mã, đúng như dòng nhật ký đã ghi
+    object_deleted: bool
+    changes: list[AuditChangeOut]
+
+
+class AgentAuditLogPage(BaseModel):
+    items: list[AgentAuditLogOut]
+    total: int
+
+
 # ---------- Mục tiêu quét, danh sách loại trừ, lịch quét (NV-1.1.2) ----------
 
 ScheduleKind = Literal["none", "once", "interval", "weekly"]
